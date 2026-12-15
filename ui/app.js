@@ -7,7 +7,7 @@ if (theme === 'dark' || theme === 'light') document.documentElement.dataset.them
 const statusLabels = {
   done: '已签到', ready: '可签到', pending: '待查询', inactive: '暂不可签', login: '需登录', error: '需重试',
 }
-const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中' }
+const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中' }
 const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻' }
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
@@ -21,6 +21,9 @@ let selected = ''
 let view = 'board'
 let filterAccount = ''
 let filterResult = ''
+let usageAccount = ''
+let period = 'today'
+let customRange
 let page = 0
 let displayDay
 let commandPending = false
@@ -111,17 +114,68 @@ function summary(site, accounts) {
   </section>`
 }
 
-function usageRow(account) {
-  const usage = usageOn(account)
-  const when = usage ? stamp(account.usage.updated) : '等待刷新'
-  return `<article class="usage-row" data-id="${account.id}">
-    <div class="identity"><strong>${escapeText(account.alias || account.display)}</strong><small>${account.alias ? escapeText(account.display) : when}</small></div>
-    <div><small>今日消耗</small><strong>${dollars(usage?.cost)}</strong></div>
-    <div><small>请求次数</small>${usage?.requests == null ? '—' : integer.format(usage.requests)}</div>
-    <div><small>Token 用量</small>${usage?.tokens == null ? '—' : integer.format(usage.tokens)}</div>
-    ${trend([account])}
-    <button class="text" data-action="refresh" ${account.busy || account.state === 'login' ? 'disabled' : ''}>${account.busy ? activeLabels[account.busy] : '刷新'}</button>
-  </article>`
+function queryRange() {
+  const end = data.usageDate
+  const ago = days => new Date(Date.parse(end) - days * day).toISOString().slice(0, 10)
+  if (period === 'custom') return customRange
+  if (period === 'yesterday') return { start: ago(1), end: ago(1) }
+  if (period === 'month') return { start: `${end.slice(0, 7)}-01`, end }
+  return { start: ago(period === 'week' ? 6 : period === '30days' ? 29 : 0), end }
+}
+
+function queryResult(account, range) {
+  const report = account.usageReport
+  const current = range.start === data.usageDate && range.end === data.usageDate ? usageOn(account) : null
+  if (report?.start === range.start && report.end === range.end && !(current?.updated > report.updated)) return report
+  return current
+}
+
+function usageControls(items) {
+  const range = queryRange()
+  const options = { today: '今天', yesterday: '昨天', week: '近 7 天', '30days': '近 30 天', month: '本月', custom: '自定义' }
+  const targets = items.filter(item => !usageAccount || item.id === usageAccount)
+  const busy = targets.some(item => item.busy)
+  const disabled = busy || targets.every(item => item.state === 'login')
+  return `<div class="usage-controls">
+    <select id="usage-account" aria-label="查询账号"><option value="">全部账号</option>
+      ${items.map(item => `<option value="${item.id}" ${usageAccount === item.id ? 'selected' : ''}>${escapeText(item.alias || item.display)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
+    <select id="period" aria-label="查询时段">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${period === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    <div class="range"><input type="date" id="start" aria-label="开始日期" required max="${data.usageDate}" value="${range.start}">至<input type="date" id="end" aria-label="结束日期" required min="${range.start}" max="${data.usageDate}" value="${range.end}"></div>
+    <button class="primary" data-action="query" ${disabled ? 'disabled' : ''}>${busy ? '任务进行中' : '查询实际消费'}</button>
+  </div><p class="muted usage-note">官网时区 ${escapeText(data.usageZone)} · 按所选日期统计，含首尾两天。缺失项显示为 —</p>`
+}
+
+function units(value) {
+  return value == null ? '—' : integer.format(value)
+}
+
+function usageRow(account, usage) {
+  const locked = account.state === 'login'
+  const status = locked ? '需重新登录' : account.busy ? activeLabels[account.busy] : usage?.message
+    || (usage ? `查询于 ${stamp(usage.updated)}` : '待查询')
+  const models = usage?.models ?? []
+  return `<article data-id="${account.id}"><div class="usage-row">
+    <div class="identity"><strong>${escapeText(account.alias || account.display)}</strong>${account.alias ? `<small>${escapeText(account.display)}</small>` : ''}</div>
+    <div><small>实际消费</small><strong>${dollars(usage?.cost)}</strong></div>
+    <div><small>请求次数</small>${units(usage?.requests)}</div>
+    <div><small>Token 用量</small>${units(usage?.tokens)}</div>
+    <small class="${usage?.message || locked ? 'login' : ''}">${escapeText(status)}</small>
+    <button class="text" data-action="${locked ? 'relogin' : 'query'}" ${account.busy || (locked && data.login) ? 'disabled' : ''}>${locked ? '重新登录' : '查询'}</button>
+  </div>${models.length ? `<details class="models"><summary>按模型查看 · ${models.length} 个</summary>
+    <div class="model-line muted"><span>模型</span><span>实际消费</span><span>请求次数</span><span>Token</span></div>
+    ${models.map(model => `<div class="model-line"><span>${escapeText(model.name)}</span><span>${dollars(model.cost)}</span><span>${units(model.requests)}</span><span>${units(model.tokens)}</span></div>`).join('')}
+  </details>` : ''}</article>`
+}
+
+function usageGroup(site, accounts) {
+  const range = queryRange()
+  const rows = accounts.map(account => ({ account, usage: queryResult(account, range) }))
+  const ready = rows.filter(row => row.usage?.cost != null)
+  const cost = ready.length ? ready.reduce((total, row) => total + row.usage.cost, 0) : null
+  return `<section class="group" aria-label="${site.name}">
+    <div class="group-header">${mark(site)}<h2>${site.name}</h2><span class="count">已统计 ${ready.length}/${rows.length} 个账号 · 实际消费 <strong>${dollars(cost)}</strong></span></div>
+    <div class="channel">${rows.map(({ account, usage }) => usageRow(account, usage)).join('')}</div>
+  </section>`
 }
 
 function emptyPanel() {
@@ -185,10 +239,9 @@ function group(site, accounts) {
       ${accounts.length > 1 && !selected ? `<button class="text batch" data-action="claim" data-site="${site.id}" ${ready ? '' : 'disabled'}>本渠道签到</button>` : ''}
     </div>
     ${health ? '' : summary(site, accounts)}
-    ${view === 'usage' ? `<div class="channel">${accounts.map(usageRow).join('')}</div>` : `
     <div class="channel"><div class="columns"><span>账号</span><span>${health ? '浏览器 / 更新于' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
     ${accounts.map(account => row(account, site)).join('')}
-    </div>`}</section>`
+    </div></section>`
 }
 
 function historyPanel(items) {
@@ -250,11 +303,19 @@ function panel() {
   for (const key of ['add', 'refresh-all', 'execute']) byId(key).hidden = !items.length
   for (const tab of document.querySelectorAll('#tabs button')) tab.setAttribute('aria-pressed', tab.dataset.view === view)
   if (!items.length) return emptyPanel()
-  return `<nav class="channels" aria-label="渠道筛选">
+  const channels = `<nav class="channels" aria-label="渠道筛选">
     <button data-action="filter" aria-pressed="${!selected}">全部 ${data.accounts.length}</button>
     ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}
-  </nav>${view === 'usage' ? `<p class="muted usage-note">用量日期 ${data.usageDate} · ${escapeText(data.usageZone)} · 官网实际费用，缺失项显示为 —</p>` : ''}
-  ${view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join('')}`
+  </nav>`
+  if (view === 'usage') {
+    if (!items.some(item => item.id === usageAccount)) usageAccount = ''
+    const sections = visible.map(({ site, items }) => {
+      const targets = items.filter(item => !usageAccount || item.id === usageAccount)
+      return targets.length ? usageGroup(site, targets) : ''
+    })
+    return channels + usageControls(items) + sections.join('')
+  }
+  return channels + (view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join(''))
 }
 
 function render() {
@@ -270,7 +331,9 @@ function render() {
     feedback.innerHTML = `<div class="notice error"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
   } else feedback.replaceChildren()
   byId('add').disabled = Boolean(data.login)
+  const expanded = [...document.querySelectorAll('.models[open]')].map(item => item.closest('article').dataset.id)
   byId('panel').innerHTML = panel()
+  for (const id of expanded) document.querySelector(`article[data-id="${id}"] .models`)?.setAttribute('open', '')
   if (focus) document.querySelector(`[data-id="${focus}"] [data-action="${current.dataset.action}"]`)?.focus({ preventScroll: true })
 }
 
@@ -377,6 +440,18 @@ function manage(account) {
 document.addEventListener('change', event => {
   const { id, checked, value } = event.target
   if (id === 'auto') byId('schedule-fields').hidden = !checked
+  if (['period', 'usage-account', 'start', 'end'].includes(id)) {
+    if (id === 'usage-account') usageAccount = value
+    else if (id === 'period') {
+      if (value === 'custom') customRange = queryRange()
+      period = value
+    } else {
+      customRange = { start: byId('start').value, end: byId('end').value }
+      period = 'custom'
+    }
+    render()
+    byId(id).focus({ preventScroll: true })
+  }
   if (id === 'site' && byId('time').value === byId('time').defaultValue) {
     const site = data.sites.find(item => item.id === value)
     byId('time').defaultValue = byId('time').value = site.defaults.time
@@ -398,6 +473,10 @@ document.addEventListener('click', event => {
   const id = button.closest('[data-id]')?.dataset.id
   const account = data?.accounts.find(item => item.id === id)
   if (action === 'close') return dialog.close()
+  if (action === 'query') {
+    if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
+    return request({ action: 'usage', id: id || usageAccount, siteId: selected, ...queryRange() })
+  }
   if (['view', 'filter', 'records', 'schedule', 'usage'].includes(action)) {
     if (action === 'view') view = button.dataset.view
     if (action === 'filter') selected = siteId || ''
@@ -406,6 +485,7 @@ document.addEventListener('click', event => {
       selected = siteId || ''
     }
     filterAccount = filterResult = ''
+    usageAccount = ''
     page = 0
     render()
     if (action === 'filter') document.querySelector('.channels [aria-pressed="true"]')?.focus({ preventScroll: true })
