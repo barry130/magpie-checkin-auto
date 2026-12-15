@@ -1,0 +1,444 @@
+const byId = id => document.getElementById(id)
+const dialog = document.querySelector('dialog')
+const pageKey = document.querySelector('meta[name="page-key"]').content
+const theme = new URLSearchParams(location.search).get('theme')
+if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+
+const statusLabels = {
+  done: '已签到', ready: '可签到', pending: '待查询', inactive: '暂不可签', login: '需登录', error: '需重试',
+}
+const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中' }
+const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻' }
+const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
+const costFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+const integer = new Intl.NumberFormat('zh-CN')
+const recordLabels = { claimed: '签到成功', done: '已签到', login: '需登录', error: '签到失败', inactive: '暂不可签' }
+const day = 86400000
+const pageSize = 15
+let data
+let selected = ''
+let view = 'board'
+let filterAccount = ''
+let filterResult = ''
+let page = 0
+let displayDay
+let commandPending = false
+let lastRequest = 0
+let timer
+
+function escapeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
+}
+
+function icon(name) {
+  return `<svg aria-hidden="true"><use href="#${name}"/></svg>`
+}
+
+function mark(site) {
+  return `<span aria-hidden="true" class="mark ${site.id}">${marks[site.id]}</span>`
+}
+
+function amount(value, site, format = money) {
+  if (value == null) return '—'
+  return site.unit === '额度' ? format.format(value) : site.unit + format.format(value)
+}
+
+function beijing(timestamp) {
+  return new Date(timestamp + 8 * 3600000).toISOString()
+}
+
+function stamp(timestamp, seconds = false) {
+  const value = beijing(timestamp)
+  return `${value.slice(5, 10).replace('-', '/')} ${value.slice(11, seconds ? 19 : 16)}`
+}
+
+function nextText(account) {
+  if (!account.auto) return '未开启'
+  if (!account.nextRun) return '等待重新登录'
+  const prefix = account.retry ? `重试 ${account.retry}/${account.maxRetries}` : account.exhausted ? '下轮' : '下次'
+  return `${prefix} ${stamp(account.nextRun)}`
+}
+
+function dollars(value) {
+  if (value == null) return '—'
+  if (value > 0 && value < 0.000001) return '&lt;$0.000001'
+  return `$${costFormat.format(value)}`
+}
+
+function usageOn(account, date = data.usageDate) {
+  const usage = account.usage
+  if (date === usage?.date) return usage
+  return usage?.trend.find(row => row.date === date)
+}
+
+function totalUsage(accounts, date = data.usageDate) {
+  const values = accounts.map(item => usageOn(item, date)).filter(item => item?.cost != null)
+  return {
+    count: values.length,
+    cost: values.length ? values.reduce((sum, row) => sum + row.cost, 0) : null,
+    requests: values.length && values.every(row => row.requests != null) ? values.reduce((sum, row) => sum + row.requests, 0) : null,
+  }
+}
+
+function trend(accounts) {
+  const days = Array.from({ length: 7 }, (_, index) => new Date(Date.parse(data.usageDate) - (6 - index) * day).toISOString().slice(0, 10))
+  const totals = days.map(date => totalUsage(accounts, date))
+  const max = Math.max(Number.EPSILON, ...totals.map(item => item.cost ?? 0))
+  return `<div class="trend" role="img" aria-label="近七天消耗 ${totals.map(item => dollars(item.cost)).join('、')}">${days.map((date, index) => {
+    const { cost, count } = totals[index]
+    const height = cost > 0 ? Math.max(3, Math.round(cost / max * 36)) : 2
+    const hint = count ? `${dollars(cost)} · ${count}/${accounts.length} 个账号` : '暂无数据'
+    return `<div title="${date} · ${hint}"><svg viewBox="0 0 20 40"><rect x="4" y="${40 - height}" width="12" height="${height}" rx="3" class="${cost != null ? 'filled' : ''}"/></svg><span>${index === 6 ? '今' : index === 5 ? '昨' : Number(date.slice(-2))}</span></div>`
+  }).join('')}</div>`
+}
+
+function summary(site, accounts) {
+  const done = accounts.filter(item => item.state === 'done').length
+  const ids = new Set(accounts.map(item => item.id))
+  const claims = data.records.filter(item => ids.has(item.accountId) && item.status === 'claimed')
+  const today = claims.filter(item => beijing(item.at).startsWith(displayDay))
+  const earned = today.some(item => item.reward == null) ? '—' : `+${amount(today.reduce((sum, item) => sum + item.reward, 0), site, reward)}`
+  const usage = totalUsage(accounts)
+  const requests = usage.requests == null ? '' : ` · ${integer.format(usage.requests)} 次请求`
+  return `<section class="summary" aria-label="${site.name} 概况">
+    <div><span title="按北京时间统计插件确认领取的奖励">今日签到获得</span><strong>${earned}${site.unit === '额度' && earned !== '—' ? '<em> 额度</em>' : ''}</strong>
+      <small>本轮已签 ${done}/${accounts.length} · 今日领取 ${today.length} 次</small>
+      <progress aria-label="签到进度" value="${done}" max="${accounts.length}"></progress></div>
+    <div><span title="官网用量 · ${escapeText(data.usageZone)}">今日消耗</span><strong>${dollars(usage.cost)}</strong>
+      <small>${usage.count ? `${usage.count}/${accounts.length} 个账号${requests}` : '暂无数据，请刷新额度'}</small></div>
+    <div><span>近 7 天消耗趋势</span>${trend(accounts)}</div>
+  </section>`
+}
+
+function usageRow(account) {
+  const usage = usageOn(account)
+  const when = usage ? stamp(account.usage.updated) : '等待刷新'
+  return `<article class="usage-row" data-id="${account.id}">
+    <div class="identity"><strong>${escapeText(account.alias || account.display)}</strong><small>${account.alias ? escapeText(account.display) : when}</small></div>
+    <div><small>今日消耗</small><strong>${dollars(usage?.cost)}</strong></div>
+    <div><small>请求次数</small>${usage?.requests == null ? '—' : integer.format(usage.requests)}</div>
+    <div><small>Token 用量</small>${usage?.tokens == null ? '—' : integer.format(usage.tokens)}</div>
+    ${trend([account])}
+    <button class="text" data-action="refresh" ${account.busy || account.state === 'login' ? 'disabled' : ''}>${account.busy ? activeLabels[account.busy] : '刷新'}</button>
+  </article>`
+}
+
+function emptyPanel() {
+  return `<section class="intro">
+    <div><h2>添加第一个账号</h2><p>选择渠道，在官网窗口登录。每个渠道都可以添加多个账号。</p></div>
+    <div class="paper" aria-hidden="true"><i></i><div class="sheet"><b></b><b></b><b></b><span>${icon('check')}</span></div></div>
+  </section>
+  <section class="directory" aria-label="可添加的渠道">
+    ${data.sites.map(site => `<button data-action="add" data-site="${site.id}" ${data.login ? 'disabled' : ''}>
+      ${mark(site)}<span class="identity">${site.name}<small>${site.host}</small></span>
+      <span class="add-label">${icon('plus')}添加</span></button>`).join('')}
+  </section>`
+}
+
+function row(account, site) {
+  const { id, alias, display, busy, state, message, auto, balance, dedicated } = account
+  const label = escapeText(alias || display)
+  const disabled = busy ? 'disabled' : ''
+  const status = busy ? activeLabels[busy] : statusLabels[state]
+  const action = state === 'login' ? 'relogin' : state === 'inactive' ? 'refresh' : 'claim'
+  const actionLabel = state === 'login' ? '重新登录' : state === 'inactive' ? '刷新' : state === 'error' ? '重试' : '签到'
+  const detail = account.streak != null ? `连续 ${account.streak} 天` : account.count != null ? `累计 ${account.count} 次` : ''
+  const bonus = ['done', 'ready'].includes(state) && account.reward != null ? `+${amount(account.reward, site, reward)}` : ''
+  const info = busy ? '' : message || [bonus, detail].filter(Boolean).join(' · ')
+  const stale = ['error', 'login', 'pending'].includes(state)
+  const balanceHint = stale && balance != null ? '上次额度' : dedicated != null ? `专属 ${amount(dedicated, site)}` : ''
+  const health = view === 'accounts'
+  const usage = usageOn(account)
+  const browser = { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
+  return `<article class="account" data-id="${id}">
+    <div class="identity"><strong>${label}</strong><small>${alias ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small></div>
+    ${health ? `<div class="balance">${browser}<small>${stamp(account.updated)}</small></div>`
+      : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>今日消耗 ${dollars(usage?.cost)}</small></div>`}
+    <div class="result"><span class="status ${busy ? 'active' : state}">${busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
+      ${info ? `<small title="${escapeText(info)}">${escapeText(info)}</small>` : ''}</div>
+    <div class="auto"><button role="switch" aria-label="${label} 自动签到" title="${auto ? '关闭自动签到' : '按设置的时间自动签到'}" aria-checked="${auto}" data-action="auto" ${busy || (state === 'login' && !auto) ? 'disabled' : ''}></button>
+      <button class="subtle time" data-action="manage" ${disabled} aria-label="${label} 签到计划">${account.time}</button>
+      <small>${nextText(account)}</small></div>
+    <div class="actions">
+      ${state === 'done' && !busy
+        ? `<button class="subtle" data-action="refresh">刷新</button>`
+        : `<button class="text" data-action="${action}" ${busy || (action === 'relogin' && data.login) ? 'disabled' : ''}>${actionLabel}</button>`}
+      <button class="icon" aria-label="管理 ${label}" data-action="manage" ${disabled}>${icon('more')}</button>
+    </div>
+  </article>`
+}
+
+function group(site, accounts) {
+  const ready = accounts.some(account => !account.busy && !['done', 'login', 'inactive'].includes(account.state))
+  const balances = accounts.filter(item => item.balance != null)
+  const total = balances.reduce((sum, item) => sum + item.balance, 0)
+  const issues = accounts.filter(item => ['error', 'login'].includes(item.state)).length
+  const health = view === 'accounts'
+  return `<section class="group ${health ? 'health' : ''}" aria-label="${site.name}">
+    <div class="group-header">${mark(site)}<h2>${site.name}</h2>
+      <button class="icon" aria-label="添加 ${site.name} 账号" data-action="add" data-site="${site.id}" ${data.login ? 'disabled' : ''}>${icon('plus')}</button>
+      <span class="count">${health ? `${issues} 个需处理` : `${amount(balances.length ? total : null, site)} ${balances.length === accounts.length ? '已知额度' : '部分额度'}`} · ${accounts.length} 个账号</span>
+    </div>
+    <div class="group-info"><span>${health ? site.host : `自动签到 ${accounts.filter(item => item.auto).length}/${accounts.length}`}</span>
+      <button class="text" data-action="${view === 'board' ? 'usage' : 'records'}" data-site="${site.id}">${view === 'board' ? '查看用量统计' : '查看记录'}</button>
+      ${accounts.length > 1 && !selected ? `<button class="text batch" data-action="claim" data-site="${site.id}" ${ready ? '' : 'disabled'}>本渠道签到</button>` : ''}
+    </div>
+    ${health ? '' : summary(site, accounts)}
+    ${view === 'usage' ? `<div class="channel">${accounts.map(usageRow).join('')}</div>` : `
+    <div class="channel"><div class="columns"><span>账号</span><span>${health ? '浏览器 / 更新于' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
+    ${accounts.map(account => row(account, site)).join('')}
+    </div>`}</section>`
+}
+
+function historyPanel(items) {
+  const accounts = new Map(items.map(item => [item.id, item]))
+  if (!accounts.has(filterAccount)) filterAccount = ''
+  const records = data.records.filter(record => accounts.has(record.accountId) && (!filterAccount || record.accountId === filterAccount)
+    && (!filterResult || filterResult === record.status))
+  const pages = Math.ceil(records.length / pageSize) || 1
+  page = Math.min(page, pages - 1)
+  const plans = [...items].sort((first, second) => (first.nextRun ?? Infinity) - (second.nextRun ?? Infinity))
+  return `<div class="group-header"><h2>签到计划</h2><span class="count">北京时间 · ${items.filter(item => item.auto).length} 个已开启</span></div>
+    <div class="channel plans">${plans.map(item => {
+      const site = data.sites.find(channel => channel.id === item.siteId)
+      return `<article data-id="${item.id}">${mark(site)}<div class="identity"><strong>${escapeText(item.alias || item.display)}</strong><small>${site.name}</small></div>
+        <div>${item.auto ? `每天 ${item.time}` : '手动签到'}<small>${item.maxRetries ? `间隔 ${item.retryMinutes} 分钟，最多重试 ${item.maxRetries} 次` : '不重试'}</small></div>
+        <div class="next">${item.busy ? activeLabels[item.busy] : nextText(item)}</div>
+        <button class="subtle" data-action="manage" ${item.busy ? 'disabled' : ''}>${icon('settings')}设置</button></article>`
+    }).join('')}</div>
+    <div class="group-header records-header"><h2>签到记录</h2><span class="count">共 ${records.length} 条 · 本地保留最近 ${data.historyLimit} 条</span></div>
+    <div class="filters"><select id="filter-account" aria-label="按账号筛选"><option value="">全部账号</option>
+      ${items.map(item => `<option value="${item.id}" ${filterAccount === item.id ? 'selected' : ''}>${escapeText(item.alias || item.display)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
+      <select id="filter-result" aria-label="按结果筛选"><option value="">全部结果</option>
+      ${Object.entries(recordLabels).map(([state, label]) => `<option value="${state}" ${filterResult === state ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+    <div class="channel records">${records.length ? records.slice(page * pageSize, (page + 1) * pageSize).map(record => {
+      const item = accounts.get(record.accountId)
+      const site = data.sites.find(channel => channel.id === item.siteId)
+      const source = record.source === 'retry' ? `第 ${record.retry} 次重试` : record.source === 'auto' ? '定时签到' : '手动签到'
+      const next = record.retryAt ? `预计 ${stamp(record.retryAt)} 重试` : record.exhausted ? '本轮不再重试' : ''
+      const note = [record.message, next].filter(Boolean).join(' · ')
+      return `<article><div>${stamp(record.at, true)}<small>${source}</small></div>
+        <div class="identity"><strong>${escapeText(item.alias || item.display)}</strong><small>${site.name}</small></div>
+        <div class="outcome"><strong class="${record.status}">${recordLabels[record.status]}</strong>${note ? `<small>${escapeText(note)}</small>` : ''}</div>
+        <div class="gain">${record.reward == null ? '—' : `+${amount(record.reward, site, reward)}`}</div></article>`
+    }).join('') : '<p class="blank">暂无符合条件的签到记录</p>'}</div>
+    ${pages > 1 ? `<div class="pagination"><button data-action="prev" ${!page ? 'disabled' : ''}>上一页</button>${page + 1} / ${pages}<button data-action="next" ${page + 1 === pages ? 'disabled' : ''}>下一页</button></div>` : ''}`
+}
+
+function panel() {
+  const groups = data.sites.map(site => ({ site, items: data.accounts.filter(item => item.siteId === site.id) }))
+    .filter(group => group.items.length)
+  if (selected && !groups.some(group => group.site.id === selected)) selected = ''
+  const visible = groups.filter(group => !selected || selected === group.site.id)
+  const items = visible.flatMap(group => group.items)
+  const issues = data.accounts.filter(item => ['login', 'error'].includes(item.state)).length
+  const next = Math.min(...data.accounts.map(item => item.nextRun ?? Infinity))
+  const latest = Math.max(...items.map(item => item.updated))
+  byId('total').textContent = `${data.accounts.length} 账号`
+  byId('issues').textContent = issues ? `${issues} 需处理` : ''
+  byId('last-update').textContent = items.length ? `最近检查 ${stamp(latest)}` : ''
+  byId('scheduler').hidden = !items.length
+  byId('scheduler').textContent = Number.isFinite(next) ? next <= Date.now() ? '定时任务待执行' : `定时运行中 · 下次 ${stamp(next)}`
+    : data.accounts.some(item => item.auto) ? '定时已暂停 · 需登录' : '未开启定时'
+  byId('scheduler').classList.toggle('enabled', Number.isFinite(next))
+  byId('execute').dataset.site = selected
+  byId('execute').innerHTML = `${icon('play')}${selected ? '本渠道签到' : '立即签到'}`
+  byId('execute').disabled = !items.some(item => !item.busy && !['done', 'login', 'inactive'].includes(item.state))
+  byId('refresh-all').dataset.site = selected
+  byId('refresh-all').disabled = !items.some(item => !item.busy && item.state !== 'login')
+  for (const key of ['add', 'refresh-all', 'execute']) byId(key).hidden = !items.length
+  for (const tab of document.querySelectorAll('#tabs button')) tab.setAttribute('aria-pressed', tab.dataset.view === view)
+  if (!items.length) return emptyPanel()
+  return `<nav class="channels" aria-label="渠道筛选">
+    <button data-action="filter" aria-pressed="${!selected}">全部 ${data.accounts.length}</button>
+    ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}
+  </nav>${view === 'usage' ? `<p class="muted usage-note">用量日期 ${data.usageDate} · ${escapeText(data.usageZone)} · 官网实际费用，缺失项显示为 —</p>` : ''}
+  ${view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join('')}`
+}
+
+function render() {
+  displayDay = beijing(Date.now()).slice(0, 10)
+  const current = document.activeElement
+  const focus = current?.closest('article')?.dataset.id
+  const feedback = byId('feedback')
+  if (data.login) {
+    const site = data.sites.find(item => item.id === data.login.siteId)
+    const instructions = { waiting: `请在专用浏览器登录 ${site.name}，看到首页后关闭该窗口，插件会自动核对账号。`, verifying: '正在核对官网账号…', cancelled: '已取消。请关闭刚才的专用窗口，以便清理本地数据。' }
+    feedback.innerHTML = `<div class="notice"><span>${instructions[data.login.phase]}</span>${data.login.phase !== 'cancelled' ? '<button data-action="cancel">取消登录</button>' : ''}</div>`
+  } else if (data.notice) {
+    feedback.innerHTML = `<div class="notice error"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
+  } else feedback.replaceChildren()
+  byId('add').disabled = Boolean(data.login)
+  byId('panel').innerHTML = panel()
+  if (focus) document.querySelector(`[data-id="${focus}"] [data-action="${current.dataset.action}"]`)?.focus({ preventScroll: true })
+}
+
+async function request(input = { action: 'list' }) {
+  const mutating = input.action !== 'list'
+  if (commandPending) return
+  commandPending = mutating
+  const index = ++lastRequest
+  clearTimeout(timer)
+  try {
+    const response = await fetch('api', {
+      method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json', 'X-Checkin-Page': pageKey },
+      body: JSON.stringify(input),
+    })
+    if (response.status === 403) return location.reload()
+    const snapshot = await response.json()
+    if (index !== lastRequest) return
+    if (!response.ok) throw new Error(snapshot.error)
+    if (mutating) dialog.close()
+    if (mutating || JSON.stringify(snapshot) !== JSON.stringify(data) || byId('offline') || displayDay !== beijing(Date.now()).slice(0, 10)) {
+      data = snapshot
+      render()
+    }
+  } catch (error) {
+    if (index !== lastRequest) return
+    const message = error.name === 'Error' ? error.message : '插件服务连接中断，请稍后重试'
+    if (dialog.open) byId('dialog-error').textContent = message
+    else byId('feedback').innerHTML = `<div class="notice error" id="offline"><span>${escapeText(message)}</span><button data-action="list">重试</button></div>`
+  } finally {
+    if (index === lastRequest) {
+      commandPending = false
+      const busy = data?.login || data?.accounts.some(item => item.busy)
+      timer = setTimeout(() => request(), busy ? 1100 : 30000)
+    }
+  }
+}
+
+function showDialog(title, content) {
+  byId('dialog-title').textContent = title
+  byId('fields').innerHTML = content
+  byId('dialog-error').textContent = ''
+  if (!dialog.open) dialog.showModal()
+}
+
+function aliasInput(alias) {
+  return `<label>账号备注 <span class="muted">选填</span><input id="alias" maxlength="36" placeholder="例如，主账号" value="${escapeText(alias)}"></label>`
+}
+
+function browserInput(browser = 'auto') {
+  const options = { auto: '自动选择', chrome: 'Google Chrome', edge: 'Microsoft Edge' }
+  return `<label>登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <p class="muted">在独立窗口手动完成官网验证和登录，看到首页后关闭该窗口。请勿关闭日常使用的浏览器。</p>`
+}
+
+function scheduleFields(account) {
+  return `<label class="check"><input type="checkbox" id="auto" ${account.auto ? 'checked' : ''}>自动签到 <span class="muted">北京时间</span></label>
+    <div id="schedule-fields" ${account.auto ? '' : 'hidden'}>
+      <div class="timing">
+        <label>每日时间<input type="time" required id="time" value="${account.time}"></label>
+        <label>间隔（分钟）<input type="number" required min="1" max="1440" id="retry-minutes" value="${account.retryMinutes}"></label>
+        <label>最多重试（次）<input type="number" required min="0" max="10" id="max-retries" value="${account.maxRetries}"></label>
+      </div>
+      <small>已过计划时间时补签本轮。失败后按间隔重试，填 0 次可关闭重试。</small>
+    </div>`
+}
+
+function formValues() {
+  return {
+    alias: byId('alias').value, auto: byId('auto').checked, time: byId('time').value,
+    retryMinutes: Number(byId('retry-minutes').value), maxRetries: Number(byId('max-retries').value),
+  }
+}
+
+function addAccount(siteId) {
+  const site = data.sites.find(item => item.id === siteId) ?? data.sites[0]
+  showDialog('添加账号', `
+    <label>渠道<select id="site">${data.sites.map(site => `<option value="${site.id}" ${site.id === siteId ? 'selected' : ''}>${site.name} · ${site.host}</option>`).join('')}</select></label>
+    ${aliasInput('')}
+    ${scheduleFields(site.defaults)}
+    ${browserInput()}
+    <button class="primary wide" data-action="connect">打开官网登录${icon('arrow')}</button>`)
+}
+
+function relogin(account) {
+  const site = data.sites.find(item => item.id === account.siteId)
+  showDialog('重新登录', `<div data-id="${account.id}"><p>请在 ${site.name} 登录原账号 ${escapeText(account.display)}。核对成功后会替换旧的登录状态。</p>
+    ${browserInput(account.browser)}<button class="primary wide" data-action="login">打开官网登录${icon('arrow')}</button></div>`)
+}
+
+function manage(account) {
+  const site = data.sites.find(item => item.id === account.siteId)
+  showDialog('管理账号', `<div data-id="${account.id}">
+    <div class="who">${mark(site)}<span class="identity">${site.name}<small>${escapeText(account.display)}</small></span></div>
+    ${aliasInput(account.alias)}
+    ${scheduleFields(account)}
+    <p class="muted">最近检查 ${stamp(account.updated)} · ${nextText(account)}</p>
+    ${account.message ? `<p class="error">${escapeText(account.message)}</p>` : ''}
+    <div class="dialog-row"><button data-action="refresh" ${account.state === 'login' ? 'disabled' : ''}>刷新额度</button><button data-action="relogin" ${data.login ? 'disabled' : ''}>重新登录</button></div>
+    <div class="dialog-row footer"><button class="danger text" data-action="confirm">移除账号</button><button class="primary" data-action="edit">保存设置</button></div>
+  </div>`)
+}
+
+document.addEventListener('change', event => {
+  const { id, checked, value } = event.target
+  if (id === 'auto') byId('schedule-fields').hidden = !checked
+  if (id === 'site' && byId('time').value === byId('time').defaultValue) {
+    const site = data.sites.find(item => item.id === value)
+    byId('time').defaultValue = byId('time').value = site.defaults.time
+  }
+  if (id === 'filter-account' || id === 'filter-result') {
+    if (id === 'filter-account') filterAccount = value
+    else filterResult = value
+    page = 0
+    render()
+    byId(id).focus({ preventScroll: true })
+  }
+})
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]')
+  if (!button || commandPending) return
+  const action = button.dataset.action
+  const siteId = button.dataset.site
+  const id = button.closest('[data-id]')?.dataset.id
+  const account = data?.accounts.find(item => item.id === id)
+  if (action === 'close') return dialog.close()
+  if (['view', 'filter', 'records', 'schedule', 'usage'].includes(action)) {
+    if (action === 'view') view = button.dataset.view
+    if (action === 'filter') selected = siteId || ''
+    if (action === 'records' || action === 'schedule' || action === 'usage') {
+      view = action === 'usage' ? 'usage' : 'history'
+      selected = siteId || ''
+    }
+    filterAccount = filterResult = ''
+    page = 0
+    render()
+    if (action === 'filter') document.querySelector('.channels [aria-pressed="true"]')?.focus({ preventScroll: true })
+    if (action === 'records') document.querySelector('.records-header')?.scrollIntoView({ block: 'start' })
+    return
+  }
+  if (action === 'prev' || action === 'next') {
+    page += action === 'prev' ? -1 : 1
+    return render()
+  }
+  if (action === 'add') return addAccount(siteId || selected)
+  if (action === 'connect' || action === 'edit') {
+    const invalid = dialog.querySelector('input:invalid')
+    if (invalid) {
+      byId('schedule-fields').hidden = false
+      return invalid.reportValidity()
+    }
+  }
+  if (action === 'connect') {
+    selected = ''
+    return request({ action: 'login', siteId: byId('site').value, browser: byId('browser').value, ...formValues() })
+  }
+  if (action === 'relogin' && account) return relogin(account)
+  if (action === 'login' && account) return request({ action, id, browser: byId('browser').value })
+  if (action === 'manage' && account) return manage(account)
+  if (action === 'confirm' && account) {
+    return showDialog('移除账号', `<p>移除 ${escapeText(account.alias || account.display)} 的本地记录和浏览器目录？</p>
+      <div class="dialog-row footer" data-id="${id}"><button data-action="close">取消</button><button class="danger-fill" data-action="remove">确认移除</button></div>`)
+  }
+  if (action === 'auto' && account) return request({ action, id, auto: !account.auto })
+  if (action === 'edit') return request({ action, id, ...formValues() })
+  request({ action, id, siteId })
+})
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) request() })
+request()

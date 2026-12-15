@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+.verify-*/
+profiles/
+accounts.json*
+.env*

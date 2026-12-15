@@ -1,0 +1,28 @@
+{
+  "name": "magpie-checkin-auto",
+  "version": "0.2.0",
+  "description": "Magpie 侧边栏多账号定时签到、额度与用量统计",
+  "homepage": "https://github.com/barry130/magpie-checkin-auto",
+  "repository": { "type": "git", "url": "git+https://github.com/barry130/magpie-checkin-auto.git" },
+  "type": "module",
+  "main": "index.mjs",
+  "files": ["index.mjs", "lib", "page", "ui"],
+  "keywords": ["magpie", "magpie-plugin", "checkin"],
+  "magpie": {
+    "name": "签到与额度",
+    "summary": {
+      "zh": "六渠道多账号签到、定时重试、签到记录、额度与用量统计。",
+      "en": "Schedule check-ins, review history, and track balances and usage across six services."
+    },
+    "page": {
+      "title": "Check-in & Balance",
+      "titles": { "zh": "签到与额度", "zh-TW": "簽到與額度" },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": { "port": 37165, "option": "port" }
+    }
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
