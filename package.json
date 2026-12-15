@@ -1,6 +1,6 @@
 {
   "name": "magpie-checkin-auto",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Magpie 侧边栏多账号定时签到、额度与用量统计",
   "homepage": "https://github.com/barry130/magpie-checkin-auto",
   "repository": { "type": "git", "url": "git+https://github.com/barry130/magpie-checkin-auto.git" },

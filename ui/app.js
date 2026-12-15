@@ -8,6 +8,7 @@ const statusLabels = {
   done: '已签到', ready: '可签到', pending: '待查询', inactive: '暂不可签', login: '需登录', error: '需重试',
 }
 const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中' }
+const usageSources = { api: '官网接口', page: '官网用量页', dashboard: '官网首页' }
 const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻' }
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
@@ -142,7 +143,7 @@ function usageControls(items) {
     <select id="period" aria-label="查询时段">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${period === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
     <div class="range"><input type="date" id="start" aria-label="开始日期" required max="${data.usageDate}" value="${range.start}">至<input type="date" id="end" aria-label="结束日期" required min="${range.start}" max="${data.usageDate}" value="${range.end}"></div>
     <button class="primary" data-action="query" ${disabled ? 'disabled' : ''}>${busy ? '任务进行中' : '查询实际消费'}</button>
-  </div><p class="muted usage-note">官网时区 ${escapeText(data.usageZone)} · 按所选日期统计，含首尾两天。缺失项显示为 —</p>`
+  </div><p class="muted usage-note">统计时区 ${escapeText(data.usageZone)} · 含首尾两天，优先查询官网接口。缺失项显示为 —</p>`
 }
 
 function units(value) {
@@ -151,8 +152,8 @@ function units(value) {
 
 function usageRow(account, usage) {
   const locked = account.state === 'login'
-  const status = locked ? '需重新登录' : account.busy ? activeLabels[account.busy] : usage?.message
-    || (usage ? `查询于 ${stamp(usage.updated)}` : '待查询')
+  const status = locked ? account.message || '需重新登录' : account.busy ? activeLabels[account.busy] : usage?.message
+    || (usage ? `${usageSources[usage.source] ?? '查询于'} ${stamp(usage.updated)}` : '待查询')
   const models = usage?.models ?? []
   return `<article data-id="${account.id}"><div class="usage-row">
     <div class="identity"><strong>${escapeText(account.alias || account.display)}</strong>${account.alias ? `<small>${escapeText(account.display)}</small>` : ''}</div>
@@ -325,8 +326,13 @@ function render() {
   const feedback = byId('feedback')
   if (data.login) {
     const site = data.sites.find(item => item.id === data.login.siteId)
-    const instructions = { waiting: `请在专用浏览器登录 ${site.name}，看到首页后关闭该窗口，插件会自动核对账号。`, verifying: '正在核对官网账号…', cancelled: '已取消。请关闭刚才的专用窗口，以便清理本地数据。' }
-    feedback.innerHTML = `<div class="notice"><span>${instructions[data.login.phase]}</span>${data.login.phase !== 'cancelled' ? '<button data-action="cancel">取消登录</button>' : ''}</div>`
+    const instructions = {
+      waiting: `请在专用浏览器登录 ${site.name}。完成登录后窗口会自动关闭并核对账号。`,
+      manual: `请在专用窗口完成 ${site.name} 登录和验证。确认已进入官网首页后，手动关闭该窗口，插件会继续核对账号。`,
+      verifying: '正在核对官网账号…',
+      cancelled: '正在关闭登录窗口并清理本地数据…',
+    }
+    feedback.innerHTML = `<div class="notice"><span>${instructions[data.login.phase] ?? instructions.waiting}</span>${data.login.phase !== 'cancelled' ? '<button data-action="cancel">取消登录</button>' : ''}</div>`
   } else if (data.notice) {
     feedback.innerHTML = `<div class="notice error"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
   } else feedback.replaceChildren()
@@ -384,9 +390,10 @@ function aliasInput(alias) {
 }
 
 function browserInput(browser = 'auto') {
-  const options = { auto: '自动选择', chrome: 'Google Chrome', edge: 'Microsoft Edge' }
+  const options = { auto: '自动选择（Chrome / Edge / Chromium）', chrome: 'Google Chrome', edge: 'Microsoft Edge' }
   return `<label>登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-    <p class="muted">在独立窗口手动完成官网验证和登录，看到首页后关闭该窗口。请勿关闭日常使用的浏览器。</p>`
+    <label class="check"><input type="checkbox" id="manual-close">手动关闭窗口兼容模式</label>
+    <p class="muted">默认登录后自动关窗核对账号。若官网验证不兼容，可勾选手动模式，用普通独立窗口完成登录。Mac 可保留 Safari 为默认浏览器，插件需另装上述任一浏览器。</p>`
 }
 
 function scheduleFields(account) {
@@ -506,10 +513,13 @@ document.addEventListener('click', event => {
   }
   if (action === 'connect') {
     selected = ''
-    return request({ action: 'login', siteId: byId('site').value, browser: byId('browser').value, ...formValues() })
+    return request({ action: 'login', siteId: byId('site').value, browser: byId('browser').value,
+      manualClose: byId('manual-close').checked, ...formValues() })
   }
   if (action === 'relogin' && account) return relogin(account)
-  if (action === 'login' && account) return request({ action, id, browser: byId('browser').value })
+  if (action === 'login' && account) {
+    return request({ action, id, browser: byId('browser').value, manualClose: byId('manual-close').checked })
+  }
   if (action === 'manage' && account) return manage(account)
   if (action === 'confirm' && account) {
     return showDialog('移除账号', `<p>移除 ${escapeText(account.alias || account.display)} 的本地记录和浏览器目录？</p>
