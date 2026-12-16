@@ -1,6 +1,6 @@
 {
   "name": "magpie-checkin-auto",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Magpie 侧边栏多账号定时签到、额度与用量统计",
   "homepage": "https://github.com/barry130/magpie-checkin-auto",
   "repository": { "type": "git", "url": "git+https://github.com/barry130/magpie-checkin-auto.git" },
@@ -11,8 +11,8 @@
   "magpie": {
     "name": "签到与额度",
     "summary": {
-      "zh": "六渠道多账号签到、定时重试、签到记录、额度与用量统计。",
-      "en": "Schedule check-ins, review history, and track balances and usage across six services."
+      "zh": "九渠道多账号签到、定时重试、签到记录、额度与用量统计。",
+      "en": "Schedule check-ins, review history, and track balances and usage across nine services."
     },
     "page": {
       "title": "Check-in & Balance",

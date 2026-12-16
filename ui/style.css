@@ -111,6 +111,9 @@ small { display: block; font-size: 12px; margin-top: 3px; }
 .apifuli { background: #ffe7e0; color: #b63f29; }
 .apikey-casa { background: #faedcb; color: #895708; }
 .qingxiang { background: #dcf3e7; color: #097354; }
+.anyrouter { background: #e6efff; color: #2256af; }
+.wududu { background: #fbe6f0; color: #9c326c; }
+.freegg { background: #ddf4ed; color: #14785c; }
 nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 nav button, .text, .subtle, .icon { border-color: transparent; color: var(--secondary); background: transparent; padding: 5px 8px; }
 nav button { padding: 6px 12px; }
@@ -180,7 +183,7 @@ progress::-webkit-progress-value { background: var(--brand); border-radius: 8px;
 .done, .claimed, .gain { color: var(--positive); }
 .ready, .active { color: var(--brand); }
 .pending, .inactive { color: var(--secondary); }
-.login { color: var(--amber); }
+.login, .confirming { color: var(--amber); }
 .error, .danger, #dialog-error { color: var(--danger); }
 .active svg { animation: spin 1.5s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -204,9 +207,8 @@ input:not([type="checkbox"]), select { display: block; width: 100%; font-size: 1
 .proxy-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 16px; margin-top: 16px; font-size: 13px; font-weight: 550; }
 .proxy-options { display: inline-flex; width: fit-content; max-width: 100%; background: var(--wash); padding: 2px; border-radius: 9px; }
 .proxy-options button { padding: 5px 11px; background: transparent; border: 0; color: var(--secondary); border-radius: 7px; font-weight: 400; }
-#custom-proxy, #proxy-hint { grid-column: 2; overflow-wrap: anywhere; }
+#custom-proxy, #proxy-hint { grid-column: 2; overflow-wrap: anywhere; font-size: 12px; }
 #proxy-address { margin-block: 4px 0; }
-#proxy-hint { font-size: 12px; }
 .commands { flex-wrap: wrap; }
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); margin: 0; }
 .timing { display: grid; grid-template-columns: minmax(118px, 1.2fr) repeat(2, minmax(0, 1fr)); gap: 10px; }
