@@ -8,7 +8,7 @@ const statusLabels = {
   unchanged: '未新增',
   done: '已签到', ready: '可签到', pending: '待查询', confirming: '待确认', inactive: '暂不可签', login: '需登录', error: '需重试',
 }
-const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中' }
+const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中', recheck: '复核中' }
 const usageSources = { api: '官网接口', page: '官网用量页', dashboard: '官网首页' }
 const proxyLabels = { global: '全局代理', direct: '直连', custom: '自定义' }
 const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻', anyrouter: 'Ar', wududu: 'Du', freegg: 'FG', jarvisai: '贾', agentrouter: 'Ag', linxi: '林' }
@@ -100,8 +100,16 @@ function dollars(value) {
 
 function usageOn(account, date = data.usageDate) {
   const usage = account.usage
-  if (date === usage?.date) return usage
-  return usage?.trend?.find(row => row.date === date)
+  if (date === usage?.date && usage.cost != null) return usage
+  return (account.dailyCosts ?? usage?.trend)?.find(row => row.date === date)
+}
+
+function lastRefresh(account) {
+  return account.refreshedAt ?? account.usage?.updated ?? 0
+}
+
+function refreshStamp(timestamp) {
+  return timestamp ? stamp(timestamp, true) : '暂无记录'
 }
 
 function totalUsage(accounts, date = data.usageDate) {
@@ -113,16 +121,46 @@ function totalUsage(accounts, date = data.usageDate) {
   }
 }
 
-function trend(accounts) {
+function weeklyCosts(accounts) {
   const days = Array.from({ length: 7 }, (_, index) => new Date(Date.parse(data.usageDate) - (6 - index) * day).toISOString().slice(0, 10))
   const totals = days.map(date => totalUsage(accounts, date))
+  const values = accounts.map(account => {
+    const report = account.weeklyCost
+    if (report?.start === days[0] && report.end === days[6]) return { cost: report.cost, partial: false }
+    const entries = days.map(date => usageOn(account, date)).filter(row => row?.cost != null)
+    if (!entries.length) return null
+    return { cost: entries.reduce((sum, row) => sum + row.cost, 0), partial: entries.length < 7 }
+  }).filter(Boolean)
+  const estimated = accounts.some(item => item.dailyCosts?.some(row => row.estimated && days.includes(row.date)))
+  const partial = values.length < accounts.length || values.some(row => row.partial)
+  const cost = values.length ? values.reduce((sum, row) => sum + row.cost, 0) : null
+  return { days, totals, cost, partial, estimated, count: values.length, size: accounts.length }
+}
+
+function weeklyAmount(week) {
+  return `${week.estimated ? '≈ ' : ''}${dollars(week.cost)}${week.partial && week.count ? ' · 部分' : ''}`
+}
+
+function trend(week, mini = false) {
+  const { days, totals, size } = week
   const max = Math.max(Number.EPSILON, ...totals.map(item => item.cost ?? 0))
-  return `<div class="trend" role="img" aria-label="近七天消耗 ${totals.map(item => dollars(item.cost)).join('、')}">${days.map((date, index) => {
+  return `<div class="trend${mini ? ' mini' : ''}" role="img" aria-label="近七天消耗 ${totals.map(item => dollars(item.cost)).join('、')}">${days.map((date, index) => {
     const { cost, count } = totals[index]
     const height = cost > 0 ? Math.max(3, Math.round(cost / max * 36)) : 2
-    const hint = count ? `${dollars(cost)} · ${count}/${accounts.length} 个账号` : '暂无数据'
-    return `<div title="${date} · ${hint}"><svg viewBox="0 0 20 40"><rect x="4" y="${40 - height}" width="12" height="${height}" rx="3" class="${cost != null ? 'filled' : ''}"/></svg><span>${index === 6 ? '今' : index === 5 ? '昨' : Number(date.slice(-2))}</span></div>`
+    const hint = count ? `${dollars(cost)} · ${count}/${size} 个账号` : '暂无数据'
+    return `<div title="${date} · ${hint}"><svg viewBox="0 0 20 40"><rect x="4" y="${40 - height}" width="12" height="${height}" rx="3" class="${cost != null ? 'filled' : ''}"/></svg>${mini ? '' : `<span>${index === 6 ? '今' : index === 5 ? '昨' : Number(date.slice(-2))}</span>`}</div>`
   }).join('')}</div>`
+}
+
+function weeklyOverview(items, filtered) {
+  const week = weeklyCosts(items)
+  const title = filtered ? '当前范围' : '全部渠道'
+  return `<section class="weekly" aria-label="${title}近七天消耗">
+    <div><span>${title} · 近 7 天消耗</span><strong>${weeklyAmount(week)}</strong>
+      <small>${week.days[0].slice(5)} 至 ${week.days[6].slice(5)} · ${week.count}/${items.length} 个账号有数据</small></div>
+    ${compact ? '' : trend(week)}
+    <small>${week.estimated ? '≈ 含累计消费增量，按刷新日归入。' : ''}${week.partial ? '缺失数据未计入。' : week.totals.some(row => row.count < week.size) ? '趋势图仅展示已知明细。' : ''}统计时区 ${escapeText(data.usageZone)}</small>
+  </section>`
 }
 
 function summary(site, accounts) {
@@ -135,17 +173,17 @@ function summary(site, accounts) {
   const usage = totalUsage(accounts)
   const requests = usage.requests == null ? '' : ` · ${integer.format(usage.requests)} 次请求`
   const lifetime = site.rangeUsage === false
+  const week = weeklyCosts(accounts)
   const total = key => accounts.every(account => account[key] != null)
     ? accounts.reduce((sum, account) => sum + account[key], 0) : null
   return `<section class="summary" aria-label="${site.name} 概况">
     <div><span title="按北京时间统计插件确认领取的奖励">今日签到获得</span><strong>${earned}${site.unit === '额度' && earned !== '—' ? '<em> 额度</em>' : ''}</strong>
       <small>本轮已签 ${done}/${accounts.length} · ${confirming ? `待确认 ${confirming} 个` : `今日领取 ${today.length} 次`}</small>
       <progress aria-label="签到进度" value="${done}" max="${accounts.length}"></progress></div>
-    ${lifetime ? `<div><span>累计消费</span><strong>${dollars(total('totalCost'))}</strong></div>
-    <div><span>累计请求</span><strong>${units(total('totalRequests'))}</strong></div>` : `
+    ${lifetime ? `<div><span>累计消费</span><strong>${dollars(total('totalCost'))}</strong><small>累计请求 ${units(total('totalRequests'))} 次</small></div>` : `
     <div><span title="官网用量 · ${escapeText(data.usageZone)}">今日消耗</span><strong>${dollars(usage.cost)}</strong>
-      <small>${usage.count ? `${usage.count}/${accounts.length} 个账号${requests}` : '暂无数据，请刷新额度'}</small></div>
-    <div><span>近 7 天消耗趋势</span>${trend(accounts)}</div>`}
+      <small>${usage.count ? `${usage.count}/${accounts.length} 个账号${requests}` : '暂无数据，请刷新额度'}</small></div>`}
+    <div><span>近 7 天消耗 · ${weeklyAmount(week)}</span>${trend(week)}</div>
   </section>`
 }
 
@@ -210,14 +248,20 @@ function cumulativeUsageRow(account) {
     <div class="identity"><strong>${accountName(account)}</strong>${hint ? `<small>${escapeText(hint)}</small>` : ''}</div>
     <div><small>累计消费</small>${dollars(account.totalCost)}</div>
     <div><small>累计请求</small>${units(account.totalRequests)}</div>
-    <div><small>更新于</small>${stamp(account.updated)}</div>
+    <div><small>上次刷新</small>${refreshStamp(lastRefresh(account))}</div>
     <button class="text" data-action="${needsLogin ? 'relogin' : 'refresh'}" ${account.busy || (needsLogin && data.login) ? 'disabled' : ''}>${label}</button>
   </div>`
 }
 
 function usageGroup(site, accounts) {
+  const all = data.accounts.filter(item => item.siteId === site.id)
+  const busy = all.some(item => item.busy)
+  const lifetime = site.rangeUsage === false
+  const disabled = busy || all.every(item => item.state === 'login' || (lifetime && item.canRefresh === false))
+  const action = `<button class="text channel-refresh" data-action="refresh-channel" data-site="${site.id}" ${disabled ? 'disabled' : ''}
+    title="${lifetime ? '刷新余额和累计用量' : '按所选日期查询用量'}，包含本渠道未显示的账号">${icon('refresh')}${busy ? '任务进行中' : `刷新本渠道 (${all.length})`}</button>`
   if (site.rangeUsage === false) {
-    return `<section class="group"><div class="group-header">${mark(site)}<h2>${site.name}</h2></div>
+    return `<section class="group"><div class="group-header">${mark(site)}<h2>${site.name}</h2>${action}</div>
       <div class="channel cumulative">${accounts.map(cumulativeUsageRow).join('')}</div></section>`
   }
   const range = queryRange()
@@ -225,7 +269,7 @@ function usageGroup(site, accounts) {
   const ready = rows.filter(row => row.usage?.cost != null)
   const cost = ready.length ? ready.reduce((total, row) => total + row.usage.cost, 0) : null
   return `<section class="group" aria-label="${site.name}">
-    <div class="group-header">${mark(site)}<h2>${site.name}</h2><span class="count">已统计 ${ready.length}/${rows.length} 个账号 · 实际消费 <strong>${dollars(cost)}</strong></span></div>
+    <div class="group-header">${mark(site)}<h2>${site.name}</h2>${action}<span class="count">已统计 ${ready.length}/${rows.length} 个账号 · 实际消费 <strong>${dollars(cost)}</strong></span></div>
     <div class="channel">${rows.map(({ account, usage }) => usageRow(account, usage)).join('')}</div>
   </section>`
 }
@@ -259,11 +303,13 @@ function row(account, site) {
     : dedicated != null ? `专属 ${amount(dedicated, site)}` : ''
   const health = view === 'accounts'
   const usage = usageOn(account)
+  const week = health ? null : weeklyCosts([account])
   const browser = agent ? (account.host === 'agentrouter.org' ? '国际站' : '国内站') : { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
   return `<article class="account" data-id="${id}">
-    <div class="identity"><strong>${label}</strong><small>${alias && !privacy ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
+    <div class="identity"><strong>${label}</strong>${alias && !privacy ? `<small>${escapeText(display)}</small>` : ''}<small>上次刷新 ${refreshStamp(lastRefresh(account))}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
     ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${refreshText(account)}</small></div>`
       : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>${site.rangeUsage === false ? `累计消费 ${dollars(account.totalCost)}` : `今日消耗 ${dollars(usage?.cost)}`}</small></div>`}
+    ${health ? '' : `<div class="week-row"><span>近 7 天</span>${weeklyAmount(week)}${compact ? '' : trend(week, true)}</div>`}
     <div class="result"><span class="status ${busy ? 'active' : state}">${busy === 'queued' ? '' : busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
       ${info ? `<small title="${escapeText(info)}">${escapeText(info)}</small>` : ''}</div>
     <div class="auto"><button role="switch" aria-label="${label} 自动签到" title="${auto ? '关闭自动签到' : '按设置的时间自动签到'}" aria-checked="${auto}" data-action="auto" ${busy || (state === 'login' && !auto) ? 'disabled' : ''}></button>
@@ -294,7 +340,7 @@ function group(site, accounts) {
       ${accounts.length > 1 && !selected ? `<button class="text batch" data-action="claim" data-site="${site.id}" ${ready ? '' : 'disabled'}>本渠道签到</button>` : ''}
     </div>
     ${health || compact ? '' : summary(site, accounts)}
-    <div class="channel"><div class="columns"><span>账号</span><span>${health ? '连接 / 自动刷新' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
+    <div class="channel"><div class="columns"><span>账号</span><span>${health ? '连接 / 自动刷新' : '可用额度'}</span>${health ? '' : '<span class="week-column">近 7 天消耗</span>'}<span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
     ${accounts.map(account => row(account, site)).join('')}
     </div></section>`
 }
@@ -338,6 +384,7 @@ function needsAttention(account) {
 }
 
 function matchesScope(account) {
+  if (scope === 'login') return account.state === 'login'
   if (scope === 'issues') return needsAttention(account)
   if (scope === 'open') return account.state !== 'done'
   return true
@@ -348,6 +395,8 @@ function overview(accounts) {
   const issues = accounts.filter(needsAttention).length
   const busy = accounts.filter(item => item.busy).length
   const filters = [['all', '全部', accounts.length], ['open', '未完成', accounts.length - done], ['issues', '需处理', issues]]
+  const pendingLogin = accounts.filter(item => item.state === 'login').length
+  if (pendingLogin || scope === 'login') filters.push(['login', '待登录', pendingLogin])
   return `<div class="overview">
     <div class="round"><span>本轮已签 <strong>${done}</strong> / ${accounts.length}</span>
       <progress max="${accounts.length}" value="${done}" aria-label="当前范围签到进度"></progress>
@@ -379,11 +428,13 @@ function panel() {
   visibleAccounts = items
   const issues = data.accounts.filter(needsAttention).length
   const next = Math.min(...data.accounts.map(item => item.nextRun ?? Infinity))
-  const latest = Math.max(...items.map(item => item.updated))
+  const latest = Math.max(0, ...items.map(lastRefresh))
   byId('total').textContent = data.accounts.length
   byId('total').title = `${data.accounts.length} 个账号`
   byId('issues').textContent = issues ? `${issues} 需处理` : ''
-  byId('last-update').textContent = items.length ? `最近检查 ${stamp(latest)}` : ''
+  byId('last-update').textContent = items.length ? `上次刷新 ${refreshStamp(latest)}` : ''
+  byId('last-update').title = '当前范围内最近一次成功更新余额或用量的时间（北京时间）'
+  byId('organize').hidden = false
   byId('scheduler').hidden = !data.accounts.length
   byId('scheduler').innerHTML = Number.isFinite(next) ? next <= Date.now() ? '定时任务待执行' : `定时运行中<span>下次 ${stamp(next)}</span>`
     : data.accounts.some(item => item.auto) ? '定时已暂停<span>需登录</span>' : '未开启定时'
@@ -430,7 +481,8 @@ function panel() {
     })
     return (queryable.length ? usageControls(queryable) : '') + sections.join('')
   }
-  return view === 'history' ? historyPanel(items, available) : header + visible.map(({ site, items }) => group(site, items)).join('')
+  const weekly = view === 'board' && !selected ? weeklyOverview(items, filtered) : ''
+  return view === 'history' ? historyPanel(items, available) : header + weekly + visible.map(({ site, items }) => group(site, items)).join('')
 }
 
 function render() {
@@ -449,7 +501,7 @@ function render() {
     }
     feedback.innerHTML = `<div class="notice"><span>${instructions[data.login.phase] ?? instructions.waiting}</span>${data.login.phase !== 'cancelled' ? '<button data-action="cancel">取消登录</button>' : ''}</div>`
   } else if (data.notice) {
-    feedback.innerHTML = `<div class="notice error"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
+    feedback.innerHTML = `<div class="notice${data.notice.startsWith('已导入 ') ? '' : ' error'}"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
   } else feedback.replaceChildren()
   byId('add').disabled = Boolean(data.login)
   byId('proxy-settings').disabled = false
@@ -480,6 +532,14 @@ async function request(input = { action: 'list' }) {
     const snapshot = await response.json()
     if (index !== lastRequest) return
     if (!response.ok) throw new Error(snapshot.error)
+    if (input.action === 'export-config') {
+      const link = document.createElement('a')
+      link.download = `magpie-checkin-${data.usageDate}.json`
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: 'application/json' }))
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      return
+    }
     if (mutating) dialog.close()
     connectionFailures = 0
     data = snapshot
@@ -505,6 +565,58 @@ function showDialog(title, content) {
   byId('fields').innerHTML = content
   byId('dialog-error').textContent = ''
   if (!dialog.open) dialog.showModal()
+}
+
+function organize() {
+  showDialog('排序与迁移', `<div class="dialog-row">
+      <button data-action="export-config" ${data.accounts.length ? '' : 'disabled'}>导出配置</button>
+      <button data-action="choose-config">导入配置</button>
+      <input hidden id="config-file" type="file" accept=".json,application/json">
+    </div>
+    <p class="muted">配置文件含账号名称、备注、顺序和定时设置，请妥善保管。登录凭据、代理、余额和历史记录不会导出。</p>
+    ${data.accounts.length ? `<h2>显示顺序</h2><p class="muted">展开渠道调整账号顺序。保存后应用到所有页签。</p>
+      <div id="order-list">${data.sites.map(site => {
+        const accounts = data.accounts.filter(item => item.siteId === site.id)
+        if (!accounts.length) return ''
+        return `<section data-order-site="${site.id}"><div class="order-line">${mark(site)}
+          <button class="subtle" data-action="expand-order" aria-expanded="false">${site.name} · ${accounts.length} ▾</button>${moveButtons(site.name)}</div>
+          <div class="order-accounts" hidden>${accounts.map(item => `<div class="order-line" data-order-account="${item.id}"><span>${accountName(item)}</span>${moveButtons(accountName(item))}</div>`).join('')}</div>
+        </section>`
+      }).join('')}</div><button class="primary wide" data-action="save-order">保存顺序</button>` : ''}`)
+  if (byId('order-list')) {
+    updateMoves(byId('order-list'))
+    for (const accounts of dialog.querySelectorAll('.order-accounts')) updateMoves(accounts)
+  }
+}
+
+function moveButtons(label) {
+  return `<button data-action="move-up" aria-label="上移 ${label}">↑</button><button data-action="move-down" aria-label="下移 ${label}">↓</button>`
+}
+
+function updateMoves(list) {
+  for (const row of list.children) {
+    row.querySelector('[data-action=move-up]').disabled = !row.previousElementSibling
+    row.querySelector('[data-action=move-down]').disabled = !row.nextElementSibling
+  }
+}
+
+async function previewImport(input) {
+  const file = input.files[0]
+  if (!file) return
+  try {
+    if (file.size > 1024 * 1024 - 128) throw new Error('文件过大，请选择小于 1 MiB 的配置')
+    const config = JSON.parse(await file.text())
+    if (!dialog.open || !input.isConnected) return
+    if (config?.format !== 'magpie-checkin-config-v1' || !Array.isArray(config.accounts)) throw new Error('配置文件格式不正确')
+    showDialog('确认导入', `<p>文件包含 ${config.accounts.length} 个账号。已绑定的账号会跳过，新增账号需在此设备登录，登录后按导入的计划执行。</p>
+      <p class="muted">${data.accounts.length ? '保留当前渠道顺序和全局刷新间隔，新账号按文件顺序追加。' : '将同时应用文件的渠道顺序和全局刷新间隔。'}</p>
+      <div class="dialog-row"><button data-action="close">取消</button><button id="confirm-import" class="primary">确认导入</button></div>`)
+    byId('confirm-import').onclick = () => request({ action: 'import-config', config })
+  } catch (error) {
+    if (!input.isConnected) return
+    input.value = ''
+    byId('dialog-error').textContent = error instanceof SyntaxError ? '无法解析配置文件' : error.message
+  }
 }
 
 function aliasInput(alias) {
@@ -638,6 +750,7 @@ function manage(account) {
     <label class="check"><input type="checkbox" id="pause-refresh" ${account.pauseRefresh ? 'checked' : ''}>暂停此账号的自动刷新</label>
     <p class="muted">最近检查 ${stamp(account.updated)} · ${nextText(account)}</p>
     ${account.message ? `<p class="error">${escapeText(account.message)}</p>` : ''}
+    ${account.state === 'login' && !account.unbound && site.rangeUsage !== false ? `<p class="muted">复核原账号的身份和签到状态。通过后会恢复原有计划，已到期的计划会补签。</p><button class="wide" data-action="recheck">复核登录</button>` : ''}
     ${account.canRefresh === false ? '<p class="muted">下次登录签到后可刷新用量和余额，也可以现在重新登录。</p>' : ''}
     <div class="dialog-row"><button data-action="refresh" ${account.state === 'login' || account.canRefresh === false ? 'disabled' : ''}>刷新额度</button><button data-action="relogin" ${data.login ? 'disabled' : ''}>重新登录</button></div>
     <div class="dialog-row footer"><button class="danger text" data-action="confirm">移除账号</button><button class="primary" data-action="edit">保存设置</button></div>
@@ -663,6 +776,7 @@ function batch(action, siteId) {
 
 document.addEventListener('change', event => {
   const { id, checked, value } = event.target
+  if (id === 'config-file') return previewImport(event.target)
   if (id === 'auto') byId('schedule-fields').hidden = !checked
   if (['period', 'usage-account', 'start', 'end'].includes(id)) {
     if (id === 'usage-account') usageAccount = value
@@ -708,8 +822,31 @@ document.addEventListener('click', event => {
     byId('search-accounts').value = ''
     return resetList()
   }
-  if (privacy && ['manage', 'relogin', 'proxy-settings', 'add'].includes(action)) {
+  if (privacy && ['manage', 'relogin', 'proxy-settings', 'add', 'organize'].includes(action)) {
     return showDialog('隐私模式已开启', '<p>此操作会显示账号或连接信息。请先点击搜索框旁的眼睛图标退出隐私模式。</p>')
+  }
+  if (action === 'organize') return organize()
+  if (action === 'choose-config') return byId('config-file').click()
+  if (action === 'expand-order') {
+    const list = button.closest('section').querySelector('.order-accounts')
+    list.hidden = !list.hidden
+    button.setAttribute('aria-expanded', String(!list.hidden))
+    return
+  }
+  if (action === 'move-up' || action === 'move-down') {
+    const row = button.closest('[data-order-account], [data-order-site]')
+    const list = row.parentElement
+    if (action === 'move-up') list.insertBefore(row, row.previousElementSibling)
+    else list.insertBefore(row.nextElementSibling, row)
+    updateMoves(list)
+    const focus = button.disabled ? row.querySelector('button[data-action^="move-"]:enabled') : button
+    focus?.focus()
+    return
+  }
+  if (action === 'save-order') {
+    const sites = [...dialog.querySelectorAll('[data-order-site]')].map(row => row.dataset.orderSite)
+    const ids = [...dialog.querySelectorAll('[data-order-account]')].map(row => row.dataset.orderAccount)
+    return request({ action: 'reorder', sites, ids })
   }
   if (action === 'compact') {
     compact = !compact
@@ -750,6 +887,13 @@ document.addEventListener('click', event => {
     if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
     const target = id || usageAccount
     return request({ ...(target ? { action: 'usage', id: target } : batch('usage', selected)), ...queryRange() })
+  }
+  if (action === 'refresh-channel') {
+    const ids = data.accounts.filter(item => item.siteId === siteId).map(item => item.id)
+    const site = data.sites.find(item => item.id === siteId)
+    if (site.rangeUsage === false) return request({ action: 'refresh', siteId, ids })
+    if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
+    return request({ action: 'usage', siteId, ids, ...queryRange() })
   }
   if (['view', 'filter', 'records', 'schedule', 'usage'].includes(action)) {
     if (action === 'view') view = button.dataset.view

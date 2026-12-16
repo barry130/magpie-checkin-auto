@@ -186,6 +186,28 @@ progress::-webkit-progress-value { background: var(--brand); border-radius: 8px;
 .trend .filled { fill: #b6a6ed; }
 .trend div:last-child { color: var(--brand); background: var(--tint); }
 .trend div:last-child .filled { fill: var(--brand); }
+.weekly { display: grid; align-items: center; grid-template-columns: minmax(185px, 1fr) minmax(215px, 1.6fr) 1fr; gap: 22px; padding: 14px 20px; margin: 0 0 22px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; color: var(--secondary); font-size: 12px; }
+.weekly strong { display: block; font-size: 23px; color: var(--brand); overflow-wrap: anywhere; }
+.weekly > small { line-height: 1.6; }
+.compact .weekly { grid-template-columns: 1fr 1fr; padding-block: 9px; }
+.compact .weekly strong { font-size: 17px; }
+.week-row { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.week-row > span { display: none; }
+.trend.mini { max-width: 108px; gap: 1px; }
+.mini div { padding: 0; }
+.mini svg { height: 24px; margin: 0; }
+.channel-refresh { font-size: 12px; }
+@media (min-width: 841px) {
+  .group:not(.health) :is(.columns, .account) { grid-template-columns: minmax(0, 1.6fr) minmax(90px, 1fr) minmax(92px, .95fr) minmax(97px, 1fr) minmax(121px, 1.15fr) 98px; gap: 10px; }
+}
+@media (max-width: 840px) {
+  .weekly { grid-template-columns: 1fr 1.3fr; gap: 4px 12px; padding: 12px; }
+  .weekly > small { grid-column: 1 / -1; }
+  .week-column { display: none; }
+  .week-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .week-row > span { display: inline; font-weight: 400; color: var(--secondary); }
+  .trend.mini { flex: 1; margin: 0 0 0 auto; }
+}
 .usage-controls, .range { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .usage-controls { margin-top: -5px; }
 .usage-controls select, .range input[type="date"] { width: auto; margin: 0; padding: 7px 9px; height: 37px; font-size: 13px; }
@@ -235,6 +257,11 @@ button[role="switch"][aria-checked="true"]::after { transform: translateX(14px);
 .notice button { flex: none; }
 dialog { width: min(446px, 94%); border-radius: 16px; border: 1px solid var(--rule); padding: 22px; background: var(--sheet); color: var(--ink); box-shadow: 0 18px 48px #0f233829; }
 dialog::backdrop { background: #0c162b55; }
+#order-list { max-height: 39vh; overflow-y: auto; margin: 12px 0; scrollbar-width: thin; }
+.order-line { display: flex; align-items: center; gap: 4px; padding: 6px 3px; border-top: 1px solid var(--rule); }
+.order-line > span:not(.mark), .order-line .subtle { flex: 1; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
+.order-line button { padding: 5px 10px; color: var(--ink); }
+.order-accounts { padding-left: 28px; background: var(--wash); }
 .dialog-top, .who { margin-bottom: 20px; }
 dialog p { margin-block: 15px; font-size: 13px; line-height: 1.7; }
 label { display: block; margin-top: 16px; font-weight: 550; font-size: 13px; }
@@ -300,6 +327,7 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .records .identity { text-align: right; }
 }
 @media (max-width: 550px) {
+  .weekly, .compact .weekly { grid-template-columns: 1fr; }
   body { --gutter: 13px; }
   .toolbar { padding-block: 12px 10px; }
   .channels { margin-top: 8px; }
@@ -314,7 +342,7 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .overview { gap: 6px; margin-bottom: 12px; }
   .round { width: 100%; }
   .round progress { flex: 1; }
-  .scopes { width: 100%; }
+  .scopes { width: 100%; flex-wrap: wrap; gap: 4px; }
   .scopes button { flex: 1; padding-inline: 4px; }
   .summary small { font-size: 11px; }
   .summary > div { padding-inline: 10px; }
@@ -346,7 +374,8 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .commands { gap: 4px; }
   .commands button { padding-block: 5px; }
   .metadata { margin-top: 0; }
-  .metadata span { display: none; }
+  .metadata span:first-child { display: none; }
+  .metadata #last-update::before { display: none; }
   .navigation { gap: 3px; }
   .channels { margin-top: 4px; }
   .channels button { padding-block: 3px; }
