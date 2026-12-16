@@ -122,7 +122,7 @@ nav button { padding: 6px 12px; }
 #issues { color: var(--amber); }
 .channels { padding: 3px; background: var(--wash); border-radius: 10px; width: fit-content; max-width: 100%; margin-bottom: 23px; }
 .channels button { padding: 5px 13px; }
-.channels button[aria-pressed="true"] { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 3px #24223f12; font-weight: 650; }
+.channels button[aria-pressed="true"], .proxy-options button[aria-pressed="true"] { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 3px #24223f12; font-weight: 650; }
 button.icon { padding: 6px; }
 .text { color: var(--brand); }
 .group + .group { margin-top: 32px; }
@@ -201,6 +201,13 @@ label { display: block; margin-top: 16px; font-weight: 550; font-size: 13px; }
 label .muted { font-size: 12px; margin-left: 5px; }
 input:not([type="checkbox"]), select { display: block; width: 100%; font-size: 14px; padding: 9px; font-weight: 400; margin-top: 6px; }
 .check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.proxy-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 16px; margin-top: 16px; font-size: 13px; font-weight: 550; }
+.proxy-options { display: inline-flex; width: fit-content; max-width: 100%; background: var(--wash); padding: 2px; border-radius: 9px; }
+.proxy-options button { padding: 5px 11px; background: transparent; border: 0; color: var(--secondary); border-radius: 7px; font-weight: 400; }
+#custom-proxy, #proxy-hint { grid-column: 2; overflow-wrap: anywhere; }
+#proxy-address { margin-block: 4px 0; }
+#proxy-hint { font-size: 12px; }
+.commands { flex-wrap: wrap; }
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); margin: 0; }
 .timing { display: grid; grid-template-columns: minmax(118px, 1.2fr) repeat(2, minmax(0, 1fr)); gap: 10px; }
 .timing label { min-width: 0; font-size: 12px; margin-top: 9px; }
@@ -265,7 +272,9 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .intro p { font-size: 13px; }
   .paper { transform: scale(.68); margin: -15px -21px -15px -10px; }
   .commands { width: 100%; }
-  .commands button { flex: 1; }
+  .commands button { flex: 1; padding-inline: 7px; }
+  .proxy-fields { column-gap: 8px; }
+  .proxy-options button { padding-inline: 7px; }
 }
 @media (max-width: 390px) {
   .count { font-size: 11px; }

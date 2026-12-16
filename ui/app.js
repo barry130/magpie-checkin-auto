@@ -9,6 +9,7 @@ const statusLabels = {
 }
 const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中' }
 const usageSources = { api: '官网接口', page: '官网用量页', dashboard: '官网首页' }
+const proxyLabels = { global: '全局代理', direct: '直连', custom: '自定义' }
 const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻' }
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
@@ -208,7 +209,7 @@ function row(account, site) {
   const browser = { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
   return `<article class="account" data-id="${id}">
     <div class="identity"><strong>${label}</strong><small>${alias ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small></div>
-    ${health ? `<div class="balance">${browser}<small>${stamp(account.updated)}</small></div>`
+    ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${stamp(account.updated)}</small></div>`
       : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>今日消耗 ${dollars(usage?.cost)}</small></div>`}
     <div class="result"><span class="status ${busy ? 'active' : state}">${busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
       ${info ? `<small title="${escapeText(info)}">${escapeText(info)}</small>` : ''}</div>
@@ -337,6 +338,7 @@ function render() {
     feedback.innerHTML = `<div class="notice error"><span>${escapeText(data.notice)}</span><button class="icon" aria-label="关闭提示" data-action="dismiss">${icon('close')}</button></div>`
   } else feedback.replaceChildren()
   byId('add').disabled = Boolean(data.login)
+  byId('proxy-settings').disabled = false
   const expanded = [...document.querySelectorAll('.models[open]')].map(item => item.closest('article').dataset.id)
   byId('panel').innerHTML = panel()
   for (const id of expanded) document.querySelector(`article[data-id="${id}"] .models`)?.setAttribute('open', '')
@@ -389,6 +391,37 @@ function aliasInput(alias) {
   return `<label>账号备注 <span class="muted">选填</span><input id="alias" maxlength="36" placeholder="例如，主账号" value="${escapeText(alias)}"></label>`
 }
 
+function proxyAddressInput(server) {
+  return `<input id="proxy-address" aria-label="代理地址" autocomplete="off" spellcheck="false" maxlength="512" placeholder="http://127.0.0.1:7890" value="${escapeText(server)}">`
+}
+
+function proxyHint(mode) {
+  if (mode === 'direct') return '此账号通过浏览器直连官网'
+  if (mode === 'custom') return '仅此账号使用，支持 HTTP、HTTPS 和 SOCKS5，限免认证代理'
+  return data.globalProxy ? `跟随插件全局代理 · ${data.globalProxy}` : '全局代理留空，当前跟随系统设置'
+}
+
+function proxyFields({ mode = 'global', server = '' } = {}) {
+  return `<div class="proxy-fields">
+    <span>代理</span><div class="proxy-options" role="group" aria-label="代理模式">
+      ${Object.entries(proxyLabels).map(([key, label]) => `<button data-action="proxy-mode" data-mode="${key}" aria-pressed="${mode === key}">${label}</button>`).join('')}
+    </div>
+    <div id="custom-proxy" ${mode === 'custom' ? '' : 'hidden'}>${proxyAddressInput(server)}</div>
+    <small id="proxy-hint">${escapeText(proxyHint(mode))}</small>
+  </div>`
+}
+
+function selectedProxy() {
+  const mode = dialog.querySelector('.proxy-options [aria-pressed="true"]').dataset.mode
+  return mode === 'custom' ? { mode, server: byId('proxy-address').value.trim() } : { mode }
+}
+
+function globalProxyDialog() {
+  showDialog('全局代理', `<label>代理地址 ${proxyAddressInput(data.globalProxy)}</label>
+    <p class="muted">选择「全局代理」的账号从下次任务起使用此地址。留空跟随系统设置。支持免认证的 HTTP、HTTPS 和 SOCKS5 代理。</p>
+    <button class="primary wide" data-action="set-global-proxy">保存设置</button>`)
+}
+
 function browserInput(browser = 'auto') {
   const options = { auto: '自动选择（Chrome / Edge / Chromium）', chrome: 'Google Chrome', edge: 'Microsoft Edge' }
   return `<label>登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
@@ -410,6 +443,7 @@ function scheduleFields(account) {
 
 function formValues() {
   return {
+    proxy: selectedProxy(),
     alias: byId('alias').value, auto: byId('auto').checked, time: byId('time').value,
     retryMinutes: Number(byId('retry-minutes').value), maxRetries: Number(byId('max-retries').value),
   }
@@ -420,6 +454,7 @@ function addAccount(siteId) {
   showDialog('添加账号', `
     <label>渠道<select id="site">${data.sites.map(site => `<option value="${site.id}" ${site.id === siteId ? 'selected' : ''}>${site.name} · ${site.host}</option>`).join('')}</select></label>
     ${aliasInput('')}
+    ${proxyFields()}
     ${scheduleFields(site.defaults)}
     ${browserInput()}
     <button class="primary wide" data-action="connect">打开官网登录${icon('arrow')}</button>`)
@@ -427,7 +462,9 @@ function addAccount(siteId) {
 
 function relogin(account) {
   const site = data.sites.find(item => item.id === account.siteId)
+  const proxy = dialog.open && dialog.querySelector('.proxy-options') ? selectedProxy() : account.proxy
   showDialog('重新登录', `<div data-id="${account.id}"><p>请在 ${site.name} 登录原账号 ${escapeText(account.display)}。核对成功后会替换旧的登录状态。</p>
+    ${proxyFields(proxy)}
     ${browserInput(account.browser)}<button class="primary wide" data-action="login">打开官网登录${icon('arrow')}</button></div>`)
 }
 
@@ -436,6 +473,7 @@ function manage(account) {
   showDialog('管理账号', `<div data-id="${account.id}">
     <div class="who">${mark(site)}<span class="identity">${site.name}<small>${escapeText(account.display)}</small></span></div>
     ${aliasInput(account.alias)}
+    ${proxyFields(account.proxy)}
     ${scheduleFields(account)}
     <p class="muted">最近检查 ${stamp(account.updated)} · ${nextText(account)}</p>
     ${account.message ? `<p class="error">${escapeText(account.message)}</p>` : ''}
@@ -480,6 +518,17 @@ document.addEventListener('click', event => {
   const id = button.closest('[data-id]')?.dataset.id
   const account = data?.accounts.find(item => item.id === id)
   if (action === 'close') return dialog.close()
+  if (action === 'proxy-settings') return globalProxyDialog()
+  if (action === 'set-global-proxy') return request({ action, server: byId('proxy-address').value.trim() })
+  if (action === 'proxy-mode') {
+    const mode = button.dataset.mode
+    for (const option of dialog.querySelectorAll('.proxy-options button')) option.setAttribute('aria-pressed', option === button)
+    byId('custom-proxy').hidden = mode !== 'custom'
+    byId('proxy-hint').textContent = proxyHint(mode)
+    byId('dialog-error').textContent = ''
+    if (mode === 'custom') byId('proxy-address').focus()
+    return
+  }
   if (action === 'query') {
     if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
     return request({ action: 'usage', id: id || usageAccount, siteId: selected, ...queryRange() })
@@ -518,7 +567,7 @@ document.addEventListener('click', event => {
   }
   if (action === 'relogin' && account) return relogin(account)
   if (action === 'login' && account) {
-    return request({ action, id, browser: byId('browser').value, manualClose: byId('manual-close').checked })
+    return request({ action, id, proxy: selectedProxy(), browser: byId('browser').value, manualClose: byId('manual-close').checked })
   }
   if (action === 'manage' && account) return manage(account)
   if (action === 'confirm' && account) {
