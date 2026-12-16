@@ -5,17 +5,18 @@ const theme = new URLSearchParams(location.search).get('theme')
 if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
 
 const statusLabels = {
+  unchanged: '未新增',
   done: '已签到', ready: '可签到', pending: '待查询', confirming: '待确认', inactive: '暂不可签', login: '需登录', error: '需重试',
 }
 const activeLabels = { claim: '签到中', login: '登录中', refresh: '刷新中', queued: '排队中', usage: '查询中' }
 const usageSources = { api: '官网接口', page: '官网用量页', dashboard: '官网首页' }
 const proxyLabels = { global: '全局代理', direct: '直连', custom: '自定义' }
-const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻', anyrouter: 'Ar', wududu: 'Du', freegg: 'FG' }
+const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 'apikey-casa': 'Ac', qingxiang: '轻', anyrouter: 'Ar', wududu: 'Du', freegg: 'FG', jarvisai: '贾', agentrouter: 'Ag', linxi: '林' }
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const costFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
 const integer = new Intl.NumberFormat('zh-CN')
-const recordLabels = { claimed: '签到成功', confirming: '待确认', done: '已签到', login: '需登录', error: '签到失败', inactive: '暂不可签' }
+const recordLabels = { claimed: '签到成功', confirming: '待确认', unchanged: '未新增', done: '已签到', login: '需登录', error: '签到失败', inactive: '暂不可签' }
 const day = 86400000
 const pageSize = 15
 let data
@@ -210,18 +211,21 @@ function row(account, site) {
   const label = escapeText(alias || display)
   const disabled = busy ? 'disabled' : ''
   const status = busy ? activeLabels[busy] : site.id === 'freegg' && state === 'done' ? '已到账' : statusLabels[state]
-  const action = state === 'login' ? 'relogin' : ['inactive', 'confirming'].includes(state) ? 'refresh' : 'claim'
-  const actionLabel = state === 'confirming' ? '核对' : state === 'login' ? '重新登录' : state === 'inactive' ? '刷新' : state === 'error' ? '重试' : '签到'
+  const agent = site.id === 'agentrouter'
+  const action = state === 'login' ? 'relogin' : state === 'inactive' || (!agent && state === 'confirming') ? 'refresh' : 'claim'
+  const actionLabel = state === 'login' ? '重新登录' : agent ? '登录签到' : state === 'confirming' ? '核对' : state === 'inactive' ? '刷新' : state === 'error' ? '重试' : '签到'
   const detail = account.streak != null ? `连续 ${account.streak} 天` : account.count != null ? `累计 ${account.count} 次` : ''
   const bonus = ['done', 'ready'].includes(state) && account.reward != null ? `+${amount(account.reward, site, reward)}` : ''
   const info = busy ? '' : message || [bonus, detail].filter(Boolean).join(' · ')
   const stale = ['error', 'login', 'pending'].includes(state)
-  const balanceHint = stale && balance != null ? '上次额度' : dedicated != null ? `专属 ${amount(dedicated, site)}` : ''
+  const balanceHint = stale && balance != null ? '上次额度'
+    : account.pools ? `免费 ${amount(account.pools.free, site)} · 付费 ${amount(account.pools.paid, site)}`
+    : dedicated != null ? `专属 ${amount(dedicated, site)}` : ''
   const health = view === 'accounts'
   const usage = usageOn(account)
-  const browser = { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
+  const browser = agent ? (account.host === 'agentrouter.org' ? '国际站' : '国内站') : { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
   return `<article class="account" data-id="${id}">
-    <div class="identity"><strong>${label}</strong><small>${alias ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small></div>
+    <div class="identity"><strong>${label}</strong><small>${alias ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
     ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${stamp(account.updated)}</small></div>`
       : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>${site.rangeUsage === false ? `累计消费 ${dollars(account.totalCost)}` : `今日消耗 ${dollars(usage?.cost)}`}</small></div>`}
     <div class="result"><span class="status ${busy ? 'active' : state}">${busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
@@ -231,7 +235,7 @@ function row(account, site) {
       <small>${nextText(account)}</small></div>
     <div class="actions">
       ${state === 'done' && !busy
-        ? `<button class="subtle" data-action="refresh">刷新</button>`
+        ? account.canRefresh === false ? `<button class="subtle" data-action="manage">设置</button>` : `<button class="subtle" data-action="refresh">刷新</button>`
         : `<button class="text" data-action="${action}" ${busy || (action === 'relogin' && data.login) ? 'disabled' : ''}>${actionLabel}</button>`}
       <button class="icon" aria-label="管理 ${label}" data-action="manage" ${disabled}>${icon('more')}</button>
     </div>
@@ -249,12 +253,12 @@ function group(site, accounts) {
       <button class="icon" aria-label="添加 ${site.name} 账号" data-action="add" data-site="${site.id}" ${data.login ? 'disabled' : ''}>${icon('plus')}</button>
       <span class="count">${health ? `${issues} 个需处理` : `${amount(balances.length ? total : null, site)} ${balances.length === accounts.length ? '已知额度' : '部分额度'}`} · ${accounts.length} 个账号</span>
     </div>
-    <div class="group-info"><span>${health ? site.host : `自动签到 ${accounts.filter(item => item.auto).length}/${accounts.length}`}</span>
+    <div class="group-info"><span>${health ? site.id === 'agentrouter' ? '按账号选择登录站点' : site.host : `自动签到 ${accounts.filter(item => item.auto).length}/${accounts.length}`}</span>
       <button class="text" data-action="${view === 'board' ? 'usage' : 'records'}" data-site="${site.id}">${view === 'board' ? '查看用量统计' : '查看记录'}</button>
       ${accounts.length > 1 && !selected ? `<button class="text batch" data-action="claim" data-site="${site.id}" ${ready ? '' : 'disabled'}>本渠道签到</button>` : ''}
     </div>
     ${health ? '' : summary(site, accounts)}
-    <div class="channel"><div class="columns"><span>账号</span><span>${health ? '浏览器 / 更新于' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
+    <div class="channel"><div class="columns"><span>账号</span><span>${health ? site.id === 'agentrouter' ? '站点 / 更新于' : '浏览器 / 更新于' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
     ${accounts.map(account => row(account, site)).join('')}
     </div></section>`
 }
@@ -303,25 +307,34 @@ function panel() {
   const issues = data.accounts.filter(item => ['login', 'error'].includes(item.state)).length
   const next = Math.min(...data.accounts.map(item => item.nextRun ?? Infinity))
   const latest = Math.max(...items.map(item => item.updated))
-  byId('total').textContent = `${data.accounts.length} 账号`
+  byId('total').textContent = data.accounts.length
+  byId('total').title = `${data.accounts.length} 个账号`
   byId('issues').textContent = issues ? `${issues} 需处理` : ''
   byId('last-update').textContent = items.length ? `最近检查 ${stamp(latest)}` : ''
   byId('scheduler').hidden = !items.length
-  byId('scheduler').textContent = Number.isFinite(next) ? next <= Date.now() ? '定时任务待执行' : `定时运行中 · 下次 ${stamp(next)}`
-    : data.accounts.some(item => item.auto) ? '定时已暂停 · 需登录' : '未开启定时'
+  byId('scheduler').innerHTML = Number.isFinite(next) ? next <= Date.now() ? '定时任务待执行' : `定时运行中<span>下次 ${stamp(next)}</span>`
+    : data.accounts.some(item => item.auto) ? '定时已暂停<span>需登录</span>' : '未开启定时'
+  byId('scheduler').title = '查看定时与记录（北京时间）'
   byId('scheduler').classList.toggle('enabled', Number.isFinite(next))
   byId('execute').dataset.site = selected
   byId('execute').innerHTML = `${icon('play')}${selected ? '本渠道签到' : '立即签到'}`
   byId('execute').disabled = !items.some(item => !item.busy && !['done', 'login', 'inactive'].includes(item.state))
   byId('refresh-all').dataset.site = selected
-  byId('refresh-all').disabled = !items.some(item => !item.busy && item.state !== 'login')
+  byId('refresh-all').disabled = !items.some(item => !item.busy && item.state !== 'login' && item.canRefresh !== false)
+  const refresh = byId('refresh-settings')
+  refresh.hidden = false
+  refresh.classList.toggle('enabled', !!data.refreshMinutes)
+  refresh.innerHTML = `${icon('clock')}${data.refreshMinutes ? `每 ${data.refreshMinutes} 分钟刷新` : '自动刷新'}`
   for (const key of ['add', 'refresh-all', 'execute']) byId(key).hidden = !items.length
   for (const tab of document.querySelectorAll('#tabs button')) tab.setAttribute('aria-pressed', tab.dataset.view === view)
+  const channels = byId('channels')
+  channels.hidden = !items.length
   if (!items.length) return emptyPanel()
-  const channels = `<nav class="channels" aria-label="渠道筛选">
+  const offset = channels.scrollLeft
+  channels.innerHTML = `
     <button data-action="filter" aria-pressed="${!selected}">全部 ${data.accounts.length}</button>
-    ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}
-  </nav>`
+    ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}`
+  channels.scrollLeft = offset
   if (view === 'usage') {
     const queryable = items.filter(item => data.sites.find(site => site.id === item.siteId).rangeUsage !== false)
     if (!queryable.some(item => item.id === usageAccount)) usageAccount = ''
@@ -329,9 +342,9 @@ function panel() {
       const targets = items.filter(item => !usageAccount || item.id === usageAccount)
       return targets.length ? usageGroup(site, targets) : ''
     })
-    return channels + (queryable.length ? usageControls(queryable) : '') + sections.join('')
+    return (queryable.length ? usageControls(queryable) : '') + sections.join('')
   }
-  return channels + (view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join(''))
+  return view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join('')
 }
 
 function render() {
@@ -437,6 +450,15 @@ function globalProxyDialog() {
     <button class="primary wide" data-action="set-global-proxy">保存设置</button>`)
 }
 
+function refreshDialog() {
+  showDialog('自动刷新用量和余额', `<label>全局刷新间隔（分钟）
+    <input id="refresh-minutes" type="number" min="0" max="1440" step="1" required value="${data.refreshMinutes}"></label>
+    <small>填 0 关闭，开启后可设为 1 至 1440 分钟。</small>
+    <p class="muted">插件服务运行时按账号依次刷新，不受当前渠道筛选影响。签到优先，忙碌或需登录的账号会跳过。账号较多时建议设置 15 分钟以上。</p>
+    <p class="muted">FreeGG 当天确认到账后才刷新。AgentRouter 需配置系统访问令牌。</p>
+    <button class="primary wide" data-action="set-refresh">保存设置</button>`)
+}
+
 function loginHint(manual) {
   return manual
     ? '使用普通独立窗口。请完成官网验证和登录，按页面提示关闭该窗口，插件会继续核对账号。'
@@ -448,6 +470,30 @@ function browserInput(site, browser = 'auto') {
   return `<label>登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <label class="check"><input type="checkbox" id="manual-close" ${site.manualClose ? 'checked' : ''}>手动关闭窗口兼容模式</label>
     <p class="muted" id="login-hint">${loginHint(site.manualClose)}</p>`
+}
+
+function loginFields(site, account) {
+  if (site.id !== 'agentrouter') return browserInput(site, account?.browser)
+  return `<label>站点<select id="agent-host" ${account ? 'disabled' : ''}>
+    <option value="agentrouter.org">国际站 · agentrouter.org</option>
+    <option value="ps.air-outer.com" ${account?.host === 'ps.air-outer.com' ? 'selected' : ''}>国内站 · ps.air-outer.com</option>
+  </select></label>
+  <label>AgentRouter 账号<input id="agent-name" required autocomplete="off" maxlength="512" value="${escapeText(account?.display)}"></label>
+  <label>密码<input id="agent-pass" type="password" required autocomplete="off" maxlength="512"></label>
+  <label>系统访问令牌（可选）<input id="agent-token" type="password" autocomplete="off" maxlength="512"></label>
+  <p class="muted">登录会触发签到。账号、密码和可选令牌保存在系统凭据库。填入系统访问令牌可单独刷新余额，留空仅在登录签到时查询。${account ? '重新登录会替换原凭据。' : ''}</p>`
+}
+
+function loginValues() {
+  if (!byId('agent-host')) return { browser: byId('browser').value, manualClose: byId('manual-close').checked }
+  const fields = { host: byId('agent-host').value, username: byId('agent-name').value,
+    password: byId('agent-pass').value, accessToken: byId('agent-token').value }
+  byId('agent-pass').value = byId('agent-token').value = ''
+  return fields
+}
+
+function loginButton(site) {
+  return site.id === 'agentrouter' ? '登录并签到' : `打开官网登录${icon('arrow')}`
 }
 
 function scheduleFields(account) {
@@ -477,8 +523,8 @@ function addAccount(siteId) {
     ${aliasInput('')}
     ${proxyFields()}
     ${scheduleFields(site.defaults)}
-    ${browserInput(site)}
-    <button class="primary wide" data-action="connect">打开官网登录${icon('arrow')}</button>`)
+    <div id="login-fields">${loginFields(site)}</div>
+    <button class="primary wide" data-action="connect">${loginButton(site)}</button>`)
 }
 
 function relogin(account) {
@@ -486,7 +532,7 @@ function relogin(account) {
   const proxy = dialog.open && dialog.querySelector('.proxy-options') ? selectedProxy() : account.proxy
   showDialog('重新登录', `<div data-id="${account.id}"><p>请在 ${site.name} 登录原账号 ${escapeText(account.display)}。核对成功后会替换旧的登录状态。</p>
     ${proxyFields(proxy)}
-    ${browserInput(site, account.browser)}<button class="primary wide" data-action="login">打开官网登录${icon('arrow')}</button></div>`)
+    ${loginFields(site, account)}<button class="primary wide" data-action="login">${loginButton(site)}</button></div>`)
 }
 
 function manage(account) {
@@ -498,10 +544,13 @@ function manage(account) {
     ${scheduleFields(account)}
     <p class="muted">最近检查 ${stamp(account.updated)} · ${nextText(account)}</p>
     ${account.message ? `<p class="error">${escapeText(account.message)}</p>` : ''}
-    <div class="dialog-row"><button data-action="refresh" ${account.state === 'login' ? 'disabled' : ''}>刷新额度</button><button data-action="relogin" ${data.login ? 'disabled' : ''}>重新登录</button></div>
+    ${account.canRefresh === false ? '<p class="muted">重新登录并填写系统访问令牌后，可单独刷新用量和余额。</p>' : ''}
+    <div class="dialog-row"><button data-action="refresh" ${account.state === 'login' || account.canRefresh === false ? 'disabled' : ''}>刷新额度</button><button data-action="relogin" ${data.login ? 'disabled' : ''}>重新登录</button></div>
     <div class="dialog-row footer"><button class="danger text" data-action="confirm">移除账号</button><button class="primary" data-action="edit">保存设置</button></div>
   </div>`)
 }
+
+dialog.addEventListener('close', () => byId('fields').replaceChildren())
 
 document.addEventListener('change', event => {
   const { id, checked, value } = event.target
@@ -521,8 +570,8 @@ document.addEventListener('change', event => {
   if (id === 'manual-close') byId('login-hint').textContent = loginHint(checked)
   if (id === 'site') {
     const site = data.sites.find(item => item.id === value)
-    byId('manual-close').checked = site.manualClose
-    byId('login-hint').textContent = loginHint(site.manualClose)
+    byId('login-fields').innerHTML = loginFields(site)
+    dialog.querySelector('[data-action="connect"]').innerHTML = loginButton(site)
     if (byId('time').value === byId('time').defaultValue) {
       byId('time').defaultValue = byId('time').value = site.defaults.time
     }
@@ -545,6 +594,12 @@ document.addEventListener('click', event => {
   const account = data?.accounts.find(item => item.id === id)
   if (action === 'close') return dialog.close()
   if (action === 'proxy-settings') return globalProxyDialog()
+  if (action === 'refresh-settings') return refreshDialog()
+  if (action === 'set-refresh') {
+    const minutes = byId('refresh-minutes')
+    if (minutes.reportValidity()) return request({ action, minutes: minutes.valueAsNumber })
+    return
+  }
   if (action === 'set-global-proxy') return request({ action, server: byId('proxy-address').value.trim() })
   if (action === 'proxy-mode') {
     const mode = button.dataset.mode
@@ -570,7 +625,10 @@ document.addEventListener('click', event => {
     usageAccount = ''
     page = 0
     render()
-    if (action === 'filter') document.querySelector('.channels [aria-pressed="true"]')?.focus({ preventScroll: true })
+    byId('panel').scrollTop = 0
+    const channel = document.querySelector('.channels [aria-pressed="true"]')
+    channel?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (action === 'filter') channel?.focus({ preventScroll: true })
     if (action === 'records') document.querySelector('.records-header')?.scrollIntoView({ block: 'start' })
     return
   }
@@ -579,25 +637,24 @@ document.addEventListener('click', event => {
     return render()
   }
   if (action === 'add') return addAccount(siteId || selected)
-  if (action === 'connect' || action === 'edit') {
+  if (action === 'connect' || action === 'edit' || action === 'login') {
     const invalid = dialog.querySelector('input:invalid')
     if (invalid) {
-      byId('schedule-fields').hidden = false
+      if (invalid.closest('#schedule-fields')) byId('schedule-fields').hidden = false
       return invalid.reportValidity()
     }
   }
   if (action === 'connect') {
     selected = ''
-    return request({ action: 'login', siteId: byId('site').value, browser: byId('browser').value,
-      manualClose: byId('manual-close').checked, ...formValues() })
+    return request({ action: 'login', siteId: byId('site').value, ...loginValues(), ...formValues() })
   }
   if (action === 'relogin' && account) return relogin(account)
   if (action === 'login' && account) {
-    return request({ action, id, proxy: selectedProxy(), browser: byId('browser').value, manualClose: byId('manual-close').checked })
+    return request({ action, id, proxy: selectedProxy(), ...loginValues() })
   }
   if (action === 'manage' && account) return manage(account)
   if (action === 'confirm' && account) {
-    return showDialog('移除账号', `<p>移除 ${escapeText(account.alias || account.display)} 的本地记录和浏览器目录？</p>
+    return showDialog('移除账号', `<p>移除 ${escapeText(account.alias || account.display)} 的本地记录和${account.siteId === 'agentrouter' ? '系统凭据' : '浏览器目录'}？</p>
       <div class="dialog-row footer" data-id="${id}"><button data-action="close">取消</button><button class="danger-fill" data-action="remove">确认移除</button></div>`)
   }
   if (action === 'auto' && account) return request({ action, id, auto: !account.auto })
