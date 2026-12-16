@@ -32,6 +32,20 @@ let displayDay
 let commandPending = false
 let lastRequest = 0
 let timer
+let connectionFailures = 0
+let scope = 'all'
+let visibleAccounts = []
+let compact = false
+let privacy = false
+try {
+  compact = localStorage.getItem('compact') === 'true'
+  privacy = localStorage.getItem('privacy') === 'true'
+} catch {}
+
+function accountName(account) {
+  if (privacy) return `账号 ${data.accounts.indexOf(account) + 1}`
+  return escapeText(account.alias || account.display)
+}
 
 function escapeText(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
@@ -46,6 +60,7 @@ function mark(site) {
 }
 
 function amount(value, site, format = money) {
+  if (privacy) return '••••'
   if (value == null) return '—'
   return site.unit === '额度' ? format.format(value) : site.unit + format.format(value)
 }
@@ -67,7 +82,17 @@ function nextText(account) {
   return `${prefix} ${stamp(account.nextRun)}`
 }
 
+function refreshText(account) {
+  if (account.pauseRefresh) return '自动刷新已暂停'
+  if (!data.refreshMinutes) return '自动刷新未开启'
+  if (account.state === 'login' || account.canRefresh === false) return '登录后恢复刷新'
+  if (!account.nextRefresh) return '到账后恢复刷新'
+  if (account.nextRefresh <= Date.now()) return '等待刷新'
+  return `${account.refreshFailures ? '延后刷新' : '下次刷新'} ${stamp(account.nextRefresh)}`
+}
+
 function dollars(value) {
+  if (privacy) return '••••'
   if (value == null) return '—'
   if (value > 0 && value < 0.000001) return '&lt;$0.000001'
   return `$${costFormat.format(value)}`
@@ -76,7 +101,7 @@ function dollars(value) {
 function usageOn(account, date = data.usageDate) {
   const usage = account.usage
   if (date === usage?.date) return usage
-  return usage?.trend.find(row => row.date === date)
+  return usage?.trend?.find(row => row.date === date)
 }
 
 function totalUsage(accounts, date = data.usageDate) {
@@ -148,7 +173,7 @@ function usageControls(items) {
   const disabled = busy || targets.every(item => item.state === 'login')
   return `<div class="usage-controls">
     <select id="usage-account" aria-label="查询账号"><option value="">全部账号</option>
-      ${items.map(item => `<option value="${item.id}" ${usageAccount === item.id ? 'selected' : ''}>${escapeText(item.alias || item.display)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
+      ${items.map(item => `<option value="${item.id}" ${usageAccount === item.id ? 'selected' : ''}>${accountName(item)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
     <select id="period" aria-label="查询时段">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${period === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
     <div class="range"><input type="date" id="start" aria-label="开始日期" required max="${data.usageDate}" value="${range.start}">至<input type="date" id="end" aria-label="结束日期" required min="${range.start}" max="${data.usageDate}" value="${range.end}"></div>
     <button class="primary" data-action="query" ${disabled ? 'disabled' : ''}>${busy ? '任务进行中' : '查询实际消费'}</button>
@@ -165,7 +190,7 @@ function usageRow(account, usage) {
     || (usage ? `${usageSources[usage.source] ?? '查询于'} ${stamp(usage.updated)}` : '待查询')
   const models = usage?.models ?? []
   return `<article data-id="${account.id}"><div class="usage-row">
-    <div class="identity"><strong>${escapeText(account.alias || account.display)}</strong>${account.alias ? `<small>${escapeText(account.display)}</small>` : ''}</div>
+    <div class="identity"><strong>${accountName(account)}</strong>${account.alias && !privacy ? `<small>${escapeText(account.display)}</small>` : ''}</div>
     <div><small>实际消费</small><strong>${dollars(usage?.cost)}</strong></div>
     <div><small>请求次数</small>${units(usage?.requests)}</div>
     <div><small>Token 用量</small>${units(usage?.tokens)}</div>
@@ -177,12 +202,23 @@ function usageRow(account, usage) {
   </details>` : ''}</article>`
 }
 
+function cumulativeUsageRow(account) {
+  const needsLogin = account.state === 'login' || account.canRefresh === false
+  const label = account.busy ? activeLabels[account.busy] : needsLogin ? '重新登录' : '刷新'
+  const hint = account.refreshError || (account.canRefresh === false ? '下次登录签到后可刷新用量' : '')
+  return `<div class="usage-row" data-id="${account.id}">
+    <div class="identity"><strong>${accountName(account)}</strong>${hint ? `<small>${escapeText(hint)}</small>` : ''}</div>
+    <div><small>累计消费</small>${dollars(account.totalCost)}</div>
+    <div><small>累计请求</small>${units(account.totalRequests)}</div>
+    <div><small>更新于</small>${stamp(account.updated)}</div>
+    <button class="text" data-action="${needsLogin ? 'relogin' : 'refresh'}" ${account.busy || (needsLogin && data.login) ? 'disabled' : ''}>${label}</button>
+  </div>`
+}
+
 function usageGroup(site, accounts) {
   if (site.rangeUsage === false) {
     return `<section class="group"><div class="group-header">${mark(site)}<h2>${site.name}</h2></div>
-      <p class="muted usage-note">此渠道仅显示累计数据，点击看板的「刷新额度」更新。</p>
-      <div class="channel">${accounts.map(account => `<div class="usage-row"><strong>${escapeText(account.alias || account.display)}</strong>
-        <div><small>累计消费</small>${dollars(account.totalCost)}</div><div><small>累计请求</small>${units(account.totalRequests)}</div></div>`).join('')}</div></section>`
+      <div class="channel cumulative">${accounts.map(cumulativeUsageRow).join('')}</div></section>`
   }
   const range = queryRange()
   const rows = accounts.map(account => ({ account, usage: queryResult(account, range) }))
@@ -208,7 +244,7 @@ function emptyPanel() {
 
 function row(account, site) {
   const { id, alias, display, busy, state, message, auto, balance, dedicated } = account
-  const label = escapeText(alias || display)
+  const label = accountName(account)
   const disabled = busy ? 'disabled' : ''
   const status = busy ? activeLabels[busy] : site.id === 'freegg' && state === 'done' ? '已到账' : statusLabels[state]
   const agent = site.id === 'agentrouter'
@@ -225,10 +261,10 @@ function row(account, site) {
   const usage = usageOn(account)
   const browser = agent ? (account.host === 'agentrouter.org' ? '国际站' : '国内站') : { auto: '自动选择', chrome: 'Chrome', edge: 'Edge' }[account.browser ?? 'auto']
   return `<article class="account" data-id="${id}">
-    <div class="identity"><strong>${label}</strong><small>${alias ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
-    ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${stamp(account.updated)}</small></div>`
+    <div class="identity"><strong>${label}</strong><small>${alias && !privacy ? escapeText(display) : `更新于 ${stamp(account.updated)}`}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
+    ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${refreshText(account)}</small></div>`
       : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>${site.rangeUsage === false ? `累计消费 ${dollars(account.totalCost)}` : `今日消耗 ${dollars(usage?.cost)}`}</small></div>`}
-    <div class="result"><span class="status ${busy ? 'active' : state}">${busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
+    <div class="result"><span class="status ${busy ? 'active' : state}">${busy === 'queued' ? '' : busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
       ${info ? `<small title="${escapeText(info)}">${escapeText(info)}</small>` : ''}</div>
     <div class="auto"><button role="switch" aria-label="${label} 自动签到" title="${auto ? '关闭自动签到' : '按设置的时间自动签到'}" aria-checked="${auto}" data-action="auto" ${busy || (state === 'login' && !auto) ? 'disabled' : ''}></button>
       <button class="subtle time" data-action="manage" ${disabled} aria-label="${label} 签到计划">${account.time}</button>
@@ -246,7 +282,7 @@ function group(site, accounts) {
   const ready = accounts.some(account => !account.busy && !['done', 'login', 'inactive'].includes(account.state))
   const balances = accounts.filter(item => item.balance != null)
   const total = balances.reduce((sum, item) => sum + item.balance, 0)
-  const issues = accounts.filter(item => ['error', 'login'].includes(item.state)).length
+  const issues = accounts.filter(needsAttention).length
   const health = view === 'accounts'
   return `<section class="group ${health ? 'health' : ''}" aria-label="${site.name}">
     <div class="group-header">${mark(site)}<h2>${site.name}</h2>
@@ -257,16 +293,15 @@ function group(site, accounts) {
       <button class="text" data-action="${view === 'board' ? 'usage' : 'records'}" data-site="${site.id}">${view === 'board' ? '查看用量统计' : '查看记录'}</button>
       ${accounts.length > 1 && !selected ? `<button class="text batch" data-action="claim" data-site="${site.id}" ${ready ? '' : 'disabled'}>本渠道签到</button>` : ''}
     </div>
-    ${health ? '' : summary(site, accounts)}
-    <div class="channel"><div class="columns"><span>账号</span><span>${health ? site.id === 'agentrouter' ? '站点 / 更新于' : '浏览器 / 更新于' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
+    ${health || compact ? '' : summary(site, accounts)}
+    <div class="channel"><div class="columns"><span>账号</span><span>${health ? '连接 / 自动刷新' : '可用额度'}</span><span>签到状态</span><span>自动签到 · 北京时间</span><span>操作</span></div>
     ${accounts.map(account => row(account, site)).join('')}
     </div></section>`
 }
 
-function historyPanel(items) {
+function historyPanel(items, options) {
   const accounts = new Map(items.map(item => [item.id, item]))
-  if (!accounts.has(filterAccount)) filterAccount = ''
-  const records = data.records.filter(record => accounts.has(record.accountId) && (!filterAccount || record.accountId === filterAccount)
+  const records = data.records.filter(record => accounts.has(record.accountId)
     && (!filterResult || filterResult === record.status))
   const pages = Math.ceil(records.length / pageSize) || 1
   page = Math.min(page, pages - 1)
@@ -274,14 +309,14 @@ function historyPanel(items) {
   return `<div class="group-header"><h2>签到计划</h2><span class="count">北京时间 · ${items.filter(item => item.auto).length} 个已开启</span></div>
     <div class="channel plans">${plans.map(item => {
       const site = data.sites.find(channel => channel.id === item.siteId)
-      return `<article data-id="${item.id}">${mark(site)}<div class="identity"><strong>${escapeText(item.alias || item.display)}</strong><small>${site.name}</small></div>
+      return `<article data-id="${item.id}">${mark(site)}<div class="identity"><strong>${accountName(item)}</strong><small>${site.name}</small></div>
         <div>${item.auto ? `每天 ${item.time}` : '手动签到'}<small>${item.maxRetries ? `间隔 ${item.retryMinutes} 分钟，最多重试 ${item.maxRetries} 次` : '不重试'}</small></div>
         <div class="next">${item.busy ? activeLabels[item.busy] : nextText(item)}</div>
         <button class="subtle" data-action="manage" ${item.busy ? 'disabled' : ''}>${icon('settings')}设置</button></article>`
     }).join('')}</div>
     <div class="group-header records-header"><h2>签到记录</h2><span class="count">共 ${records.length} 条 · 本地保留最近 ${data.historyLimit} 条</span></div>
     <div class="filters"><select id="filter-account" aria-label="按账号筛选"><option value="">全部账号</option>
-      ${items.map(item => `<option value="${item.id}" ${filterAccount === item.id ? 'selected' : ''}>${escapeText(item.alias || item.display)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
+      ${options.map(item => `<option value="${item.id}" ${filterAccount === item.id ? 'selected' : ''}>${accountName(item)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
       <select id="filter-result" aria-label="按结果筛选"><option value="">全部结果</option>
       ${Object.entries(recordLabels).map(([state, label]) => `<option value="${state}" ${filterResult === state ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
     <div class="channel records">${records.length ? records.slice(page * pageSize, (page + 1) * pageSize).map(record => {
@@ -291,33 +326,72 @@ function historyPanel(items) {
       const next = record.retryAt ? `预计 ${stamp(record.retryAt)} 重试` : record.exhausted ? '本轮不再重试' : ''
       const note = [record.message, next].filter(Boolean).join(' · ')
       return `<article><div>${stamp(record.at, true)}<small>${source}</small></div>
-        <div class="identity"><strong>${escapeText(item.alias || item.display)}</strong><small>${site.name}</small></div>
+        <div class="identity"><strong>${accountName(item)}</strong><small>${site.name}</small></div>
         <div class="outcome"><strong class="${record.status}">${recordLabels[record.status]}</strong>${note ? `<small>${escapeText(note)}</small>` : ''}</div>
         <div class="gain">${record.reward == null ? '—' : `+${amount(record.reward, site, reward)}`}</div></article>`
     }).join('') : '<p class="blank">暂无符合条件的签到记录</p>'}</div>
     ${pages > 1 ? `<div class="pagination"><button data-action="prev" ${!page ? 'disabled' : ''}>上一页</button>${page + 1} / ${pages}<button data-action="next" ${page + 1 === pages ? 'disabled' : ''}>下一页</button></div>` : ''}`
 }
 
+function needsAttention(account) {
+  return ['error', 'login'].includes(account.state) || !!account.refreshError || account.canRefresh === false
+}
+
+function matchesScope(account) {
+  if (scope === 'issues') return needsAttention(account)
+  if (scope === 'open') return account.state !== 'done'
+  return true
+}
+
+function overview(accounts) {
+  const done = accounts.filter(item => item.state === 'done').length
+  const issues = accounts.filter(needsAttention).length
+  const busy = accounts.filter(item => item.busy).length
+  const filters = [['all', '全部', accounts.length], ['open', '未完成', accounts.length - done], ['issues', '需处理', issues]]
+  return `<div class="overview">
+    <div class="round"><span>本轮已签 <strong>${done}</strong> / ${accounts.length}</span>
+      <progress max="${accounts.length}" value="${done}" aria-label="当前范围签到进度"></progress>
+      ${busy ? `<span role="status">${busy} 个任务进行中</span>` : ''}</div>
+    <div class="scopes" role="group" aria-label="账号状态">${filters.map(([value, label, count]) =>
+      `<button data-action="scope" data-scope="${value}" aria-pressed="${scope === value}">${label} <b>${count}</b></button>`).join('')}</div>
+  </div>`
+}
+
 function panel() {
   const groups = data.sites.map(site => ({ site, items: data.accounts.filter(item => item.siteId === site.id) }))
     .filter(group => group.items.length)
   if (selected && !groups.some(group => group.site.id === selected)) selected = ''
-  const visible = groups.filter(group => !selected || selected === group.site.id)
-  const items = visible.flatMap(group => group.items)
-  const issues = data.accounts.filter(item => ['login', 'error'].includes(item.state)).length
+  const query = byId('search-accounts').value.trim().toLowerCase()
+  const browsing = view === 'board' || view === 'accounts'
+  const matching = groups.filter(group => !selected || selected === group.site.id).map(({ site, items }) => ({
+    site, items: items.filter(item => !query || [item.display, item.alias, site.name, item.host ?? site.host]
+      .some(value => value?.toLowerCase().includes(query))),
+  }))
+  const found = matching.flatMap(group => group.items)
+  const visible = matching.map(({ site, items }) => ({ site, items: browsing ? items.filter(matchesScope) : items }))
+    .filter(group => group.items.length)
+  const available = visible.flatMap(group => group.items)
+  const queryable = view === 'usage' ? visible.filter(group => group.site.rangeUsage !== false).flatMap(group => group.items) : []
+  if (!queryable.some(item => item.id === usageAccount)) usageAccount = ''
+  if (view !== 'history' || !available.some(item => item.id === filterAccount)) filterAccount = ''
+  const accountFilter = usageAccount || filterAccount
+  const items = accountFilter ? available.filter(item => item.id === accountFilter) : available
+  visibleAccounts = items
+  const issues = data.accounts.filter(needsAttention).length
   const next = Math.min(...data.accounts.map(item => item.nextRun ?? Infinity))
   const latest = Math.max(...items.map(item => item.updated))
   byId('total').textContent = data.accounts.length
   byId('total').title = `${data.accounts.length} 个账号`
   byId('issues').textContent = issues ? `${issues} 需处理` : ''
   byId('last-update').textContent = items.length ? `最近检查 ${stamp(latest)}` : ''
-  byId('scheduler').hidden = !items.length
+  byId('scheduler').hidden = !data.accounts.length
   byId('scheduler').innerHTML = Number.isFinite(next) ? next <= Date.now() ? '定时任务待执行' : `定时运行中<span>下次 ${stamp(next)}</span>`
     : data.accounts.some(item => item.auto) ? '定时已暂停<span>需登录</span>' : '未开启定时'
   byId('scheduler').title = '查看定时与记录（北京时间）'
   byId('scheduler').classList.toggle('enabled', Number.isFinite(next))
   byId('execute').dataset.site = selected
-  byId('execute').innerHTML = `${icon('play')}${selected ? '本渠道签到' : '立即签到'}`
+  const filtered = query || accountFilter || (browsing && scope !== 'all')
+  byId('execute').innerHTML = `${icon('play')}${filtered ? '筛选签到' : selected ? '本渠道签到' : '立即签到'}`
   byId('execute').disabled = !items.some(item => !item.busy && !['done', 'login', 'inactive'].includes(item.state))
   byId('refresh-all').dataset.site = selected
   byId('refresh-all').disabled = !items.some(item => !item.busy && item.state !== 'login' && item.canRefresh !== false)
@@ -325,32 +399,44 @@ function panel() {
   refresh.hidden = false
   refresh.classList.toggle('enabled', !!data.refreshMinutes)
   refresh.innerHTML = `${icon('clock')}${data.refreshMinutes ? `每 ${data.refreshMinutes} 分钟刷新` : '自动刷新'}`
-  for (const key of ['add', 'refresh-all', 'execute']) byId(key).hidden = !items.length
+  for (const key of ['add', 'refresh-all', 'execute']) byId(key).hidden = !data.accounts.length
+  document.querySelector('.account-tools').hidden = !data.accounts.length && !privacy
+  byId('compact').hidden = view !== 'board' || !data.accounts.length
+  byId('compact').setAttribute('aria-pressed', String(compact))
+  byId('privacy').setAttribute('aria-pressed', String(privacy))
+  byId('privacy').title = privacy ? '退出隐私模式' : '隐藏账号和金额'
+  byId('search-accounts').disabled = privacy
+  byId('search-accounts').placeholder = privacy ? '隐私模式已开启' : '搜索账号、备注或渠道'
+  byId('panel').classList.toggle('compact', compact && view === 'board')
   for (const tab of document.querySelectorAll('#tabs button')) tab.setAttribute('aria-pressed', tab.dataset.view === view)
   const channels = byId('channels')
-  channels.hidden = !items.length
-  if (!items.length) return emptyPanel()
+  channels.hidden = !data.accounts.length
+  if (!data.accounts.length) {
+    byId('search-accounts').value = ''
+    scope = 'all'
+    return emptyPanel()
+  }
   const offset = channels.scrollLeft
   channels.innerHTML = `
     <button data-action="filter" aria-pressed="${!selected}">全部 ${data.accounts.length}</button>
     ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}`
   channels.scrollLeft = offset
+  const header = browsing && found.length ? overview(found) : ''
+  if (!items.length) return `${header}<p class="blank">${found.length ? '当前状态下没有账号' : '没有匹配的账号'} <button class="text" data-action="reset-filters">清除筛选</button></p>`
   if (view === 'usage') {
-    const queryable = items.filter(item => data.sites.find(site => site.id === item.siteId).rangeUsage !== false)
-    if (!queryable.some(item => item.id === usageAccount)) usageAccount = ''
     const sections = visible.map(({ site, items }) => {
       const targets = items.filter(item => !usageAccount || item.id === usageAccount)
       return targets.length ? usageGroup(site, targets) : ''
     })
     return (queryable.length ? usageControls(queryable) : '') + sections.join('')
   }
-  return view === 'history' ? historyPanel(items) : visible.map(({ site, items }) => group(site, items)).join('')
+  return view === 'history' ? historyPanel(items, available) : header + visible.map(({ site, items }) => group(site, items)).join('')
 }
 
 function render() {
   displayDay = beijing(Date.now()).slice(0, 10)
   const current = document.activeElement
-  const focus = current?.closest('article')?.dataset.id
+  const focus = current?.closest('[data-id]')?.dataset.id
   const feedback = byId('feedback')
   if (data.login) {
     const site = data.sites.find(item => item.id === data.login.siteId)
@@ -370,7 +456,7 @@ function render() {
   const expanded = [...document.querySelectorAll('.models[open]')].map(item => item.closest('article').dataset.id)
   byId('panel').innerHTML = panel()
   for (const id of expanded) document.querySelector(`article[data-id="${id}"] .models`)?.setAttribute('open', '')
-  if (focus) document.querySelector(`[data-id="${focus}"] [data-action="${current.dataset.action}"]`)?.focus({ preventScroll: true })
+  if (focus && !dialog.open) document.querySelector(`#panel [data-id="${focus}"] [data-action="${current.dataset.action}"]`)?.focus({ preventScroll: true })
 }
 
 async function request(input = { action: 'list' }) {
@@ -383,19 +469,24 @@ async function request(input = { action: 'list' }) {
     const response = await fetch('api', {
       method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json', 'X-Checkin-Page': pageKey },
-      body: JSON.stringify(input),
+      body: JSON.stringify(mutating ? input : { ...input, version: byId('offline') ? undefined : data?.version }),
     })
+    if (index !== lastRequest) return
     if (response.status === 403) return location.reload()
+    if (response.status === 204) {
+      connectionFailures = 0
+      return
+    }
     const snapshot = await response.json()
     if (index !== lastRequest) return
     if (!response.ok) throw new Error(snapshot.error)
     if (mutating) dialog.close()
-    if (mutating || JSON.stringify(snapshot) !== JSON.stringify(data) || byId('offline') || displayDay !== beijing(Date.now()).slice(0, 10)) {
-      data = snapshot
-      render()
-    }
+    connectionFailures = 0
+    data = snapshot
+    render()
   } catch (error) {
     if (index !== lastRequest) return
+    if (!mutating) connectionFailures++
     const message = error.name === 'Error' ? error.message : '插件服务连接中断，请稍后重试'
     if (dialog.open) byId('dialog-error').textContent = message
     else byId('feedback').innerHTML = `<div class="notice error" id="offline"><span>${escapeText(message)}</span><button data-action="list">重试</button></div>`
@@ -403,7 +494,8 @@ async function request(input = { action: 'list' }) {
     if (index === lastRequest) {
       commandPending = false
       const busy = data?.login || data?.accounts.some(item => item.busy)
-      timer = setTimeout(() => request(), busy ? 1100 : 30000)
+      const delay = connectionFailures ? Math.min(60000, 2000 * 2 ** Math.min(connectionFailures, 5)) : busy ? 1500 : 60000
+      if (!document.hidden) timer = setTimeout(() => request(), delay)
     }
   }
 }
@@ -455,7 +547,7 @@ function refreshDialog() {
     <input id="refresh-minutes" type="number" min="0" max="1440" step="1" required value="${data.refreshMinutes}"></label>
     <small>填 0 关闭，开启后可设为 1 至 1440 分钟。</small>
     <p class="muted">插件服务运行时按账号依次刷新，不受当前渠道筛选影响。签到优先，忙碌或需登录的账号会跳过。账号较多时建议设置 15 分钟以上。</p>
-    <p class="muted">FreeGG 当天确认到账后才刷新。AgentRouter 需配置系统访问令牌。</p>
+    <p class="muted">FreeGG 当天确认到账后才刷新。AgentRouter 使用登录签到时保存的登录状态刷新。</p>
     <button class="primary wide" data-action="set-refresh">保存设置</button>`)
 }
 
@@ -481,7 +573,7 @@ function loginFields(site, account) {
   <label>AgentRouter 账号<input id="agent-name" required autocomplete="off" maxlength="512" value="${escapeText(account?.display)}"></label>
   <label>密码<input id="agent-pass" type="password" required autocomplete="off" maxlength="512"></label>
   <label>系统访问令牌（可选）<input id="agent-token" type="password" autocomplete="off" maxlength="512"></label>
-  <p class="muted">登录会触发签到。账号、密码和可选令牌保存在系统凭据库。填入系统访问令牌可单独刷新余额，留空仅在登录签到时查询。${account ? '重新登录会替换原凭据。' : ''}</p>`
+  <p class="muted">登录会触发签到。令牌留空即可使用登录状态刷新余额和累计用量。登录信息由系统凭据库保管。${account ? '重新登录会替换原凭据。' : ''}</p>`
 }
 
 function loginValues() {
@@ -511,6 +603,7 @@ function scheduleFields(account) {
 function formValues() {
   return {
     proxy: selectedProxy(),
+    pauseRefresh: byId('pause-refresh')?.checked,
     alias: byId('alias').value, auto: byId('auto').checked, time: byId('time').value,
     retryMinutes: Number(byId('retry-minutes').value), maxRetries: Number(byId('max-retries').value),
   }
@@ -542,15 +635,31 @@ function manage(account) {
     ${aliasInput(account.alias)}
     ${proxyFields(account.proxy)}
     ${scheduleFields(account)}
+    <label class="check"><input type="checkbox" id="pause-refresh" ${account.pauseRefresh ? 'checked' : ''}>暂停此账号的自动刷新</label>
     <p class="muted">最近检查 ${stamp(account.updated)} · ${nextText(account)}</p>
     ${account.message ? `<p class="error">${escapeText(account.message)}</p>` : ''}
-    ${account.canRefresh === false ? '<p class="muted">重新登录并填写系统访问令牌后，可单独刷新用量和余额。</p>' : ''}
+    ${account.canRefresh === false ? '<p class="muted">下次登录签到后可刷新用量和余额，也可以现在重新登录。</p>' : ''}
     <div class="dialog-row"><button data-action="refresh" ${account.state === 'login' || account.canRefresh === false ? 'disabled' : ''}>刷新额度</button><button data-action="relogin" ${data.login ? 'disabled' : ''}>重新登录</button></div>
     <div class="dialog-row footer"><button class="danger text" data-action="confirm">移除账号</button><button class="primary" data-action="edit">保存设置</button></div>
   </div>`)
 }
 
 dialog.addEventListener('close', () => byId('fields').replaceChildren())
+
+function resetList() {
+  page = 0
+  filterAccount = filterResult = usageAccount = ''
+  render()
+  byId('panel').scrollTop = 0
+}
+
+byId('search-accounts').addEventListener('input', resetList)
+
+function batch(action, siteId) {
+  const targets = visibleAccounts.filter(item => !siteId || item.siteId === siteId)
+  const ids = targets.map(item => item.id)
+  return { action, siteId, ids }
+}
 
 document.addEventListener('change', event => {
   const { id, checked, value } = event.target
@@ -581,7 +690,7 @@ document.addEventListener('change', event => {
     else filterResult = value
     page = 0
     render()
-    byId(id).focus({ preventScroll: true })
+    byId(id).focus()
   }
 })
 
@@ -593,6 +702,33 @@ document.addEventListener('click', event => {
   const id = button.closest('[data-id]')?.dataset.id
   const account = data?.accounts.find(item => item.id === id)
   if (action === 'close') return dialog.close()
+  if (action === 'privacy') {
+    privacy = !privacy
+    try { localStorage.setItem('privacy', String(privacy)) } catch {}
+    byId('search-accounts').value = ''
+    return resetList()
+  }
+  if (privacy && ['manage', 'relogin', 'proxy-settings', 'add'].includes(action)) {
+    return showDialog('隐私模式已开启', '<p>此操作会显示账号或连接信息。请先点击搜索框旁的眼睛图标退出隐私模式。</p>')
+  }
+  if (action === 'compact') {
+    compact = !compact
+    try { localStorage.setItem('compact', String(compact)) } catch {}
+    render()
+    byId('panel').scrollTop = 0
+    return
+  }
+  if (action === 'scope') {
+    scope = button.dataset.scope
+    resetList()
+    document.querySelector(`[data-scope="${scope}"]`)?.focus({ preventScroll: true })
+    return
+  }
+  if (action === 'reset-filters') {
+    scope = 'all'
+    byId('search-accounts').value = ''
+    return resetList()
+  }
   if (action === 'proxy-settings') return globalProxyDialog()
   if (action === 'refresh-settings') return refreshDialog()
   if (action === 'set-refresh') {
@@ -612,7 +748,8 @@ document.addEventListener('click', event => {
   }
   if (action === 'query') {
     if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
-    return request({ action: 'usage', id: id || usageAccount, siteId: selected, ...queryRange() })
+    const target = id || usageAccount
+    return request({ ...(target ? { action: 'usage', id: target } : batch('usage', selected)), ...queryRange() })
   }
   if (['view', 'filter', 'records', 'schedule', 'usage'].includes(action)) {
     if (action === 'view') view = button.dataset.view
@@ -621,11 +758,7 @@ document.addEventListener('click', event => {
       view = action === 'usage' ? 'usage' : 'history'
       selected = siteId || ''
     }
-    filterAccount = filterResult = ''
-    usageAccount = ''
-    page = 0
-    render()
-    byId('panel').scrollTop = 0
+    resetList()
     const channel = document.querySelector('.channels [aria-pressed="true"]')
     channel?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (action === 'filter') channel?.focus({ preventScroll: true })
@@ -646,6 +779,8 @@ document.addEventListener('click', event => {
   }
   if (action === 'connect') {
     selected = ''
+    scope = 'all'
+    byId('search-accounts').value = ''
     return request({ action: 'login', siteId: byId('site').value, ...loginValues(), ...formValues() })
   }
   if (action === 'relogin' && account) return relogin(account)
@@ -659,8 +794,12 @@ document.addEventListener('click', event => {
   }
   if (action === 'auto' && account) return request({ action, id, auto: !account.auto })
   if (action === 'edit') return request({ action, id, ...formValues() })
+  if (!id && ['claim', 'refresh'].includes(action)) return request(batch(action, siteId))
   request({ action, id, siteId })
 })
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) request() })
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(timer)
+  if (!document.hidden) request()
+})
 request()
