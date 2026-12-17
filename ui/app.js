@@ -33,8 +33,11 @@ let commandPending = false
 let lastRequest = 0
 let timer
 let connectionFailures = 0
+let busyDelay = 1500
 let scope = 'all'
 let visibleAccounts = []
+let previousSections = []
+let channelMarkup = ''
 let compact = false
 let privacy = false
 try {
@@ -209,13 +212,13 @@ function usageControls(items) {
   const targets = items.filter(item => !usageAccount || item.id === usageAccount)
   const busy = targets.some(item => item.busy)
   const disabled = busy || targets.every(item => item.state === 'login')
-  return `<div class="usage-controls">
+  return `<div><div class="usage-controls">
     <select id="usage-account" aria-label="查询账号"><option value="">全部账号</option>
       ${items.map(item => `<option value="${item.id}" ${usageAccount === item.id ? 'selected' : ''}>${accountName(item)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
     <select id="period" aria-label="查询时段">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${period === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
     <div class="range"><input type="date" id="start" aria-label="开始日期" required max="${data.usageDate}" value="${range.start}">至<input type="date" id="end" aria-label="结束日期" required min="${range.start}" max="${data.usageDate}" value="${range.end}"></div>
     <button class="primary" data-action="query" ${disabled ? 'disabled' : ''}>${busy ? '任务进行中' : '查询实际消费'}</button>
-  </div><p class="muted usage-note">统计时区 ${escapeText(data.usageZone)} · 含首尾两天，优先查询官网接口。缺失项显示为 —</p>`
+  </div><p class="muted usage-note">统计时区 ${escapeText(data.usageZone)} · 含首尾两天，优先查询官网接口。缺失项显示为 —</p></div>`
 }
 
 function units(value) {
@@ -467,11 +470,15 @@ function panel() {
     scope = 'all'
     return emptyPanel()
   }
-  const offset = channels.scrollLeft
-  channels.innerHTML = `
+  const nextChannels = `
     <button data-action="filter" aria-pressed="${!selected}">全部 ${data.accounts.length}</button>
     ${groups.map(({ site, items }) => `<button data-action="filter" data-site="${site.id}" aria-pressed="${site.id === selected}">${site.name} ${items.length}</button>`).join('')}`
-  channels.scrollLeft = offset
+  if (nextChannels !== channelMarkup) {
+    const offset = channels.scrollLeft
+    channels.innerHTML = nextChannels
+    channelMarkup = nextChannels
+    channels.scrollLeft = offset
+  }
   const header = browsing && found.length ? overview(found) : ''
   if (!items.length) return `${header}<p class="blank">${found.length ? '当前状态下没有账号' : '没有匹配的账号'} <button class="text" data-action="reset-filters">清除筛选</button></p>`
   if (view === 'usage') {
@@ -479,10 +486,30 @@ function panel() {
       const targets = items.filter(item => !usageAccount || item.id === usageAccount)
       return targets.length ? usageGroup(site, targets) : ''
     })
-    return (queryable.length ? usageControls(queryable) : '') + sections.join('')
+    return [queryable.length ? usageControls(queryable) : '', ...sections].filter(Boolean)
   }
+  if (view === 'history') return historyPanel(items, available)
   const weekly = view === 'board' && !selected ? weeklyOverview(items, filtered) : ''
-  return view === 'history' ? historyPanel(items, available) : header + weekly + visible.map(({ site, items }) => group(site, items)).join('')
+  return [header, weekly, ...visible.map(({ site, items }) => group(site, items))].filter(Boolean)
+}
+
+function renderPanel() {
+  const container = byId('panel')
+  const sections = panel()
+  if (typeof sections === 'string') {
+    previousSections = []
+    container.innerHTML = sections
+    return
+  }
+  // Each section has one root, so an account update only replaces the affected groups.
+  if (sections.length !== previousSections.length) {
+    container.innerHTML = sections.join('')
+  } else {
+    sections.forEach((html, index) => {
+      if (html !== previousSections[index]) container.children[index].outerHTML = html
+    })
+  }
+  previousSections = sections
 }
 
 function render() {
@@ -508,7 +535,7 @@ function render() {
   byId('add').disabled = Boolean(data.login)
   byId('proxy-settings').disabled = false
   const expanded = [...document.querySelectorAll('.models[open]')].map(item => item.closest('article').dataset.id)
-  byId('panel').innerHTML = panel()
+  renderPanel()
   for (const id of expanded) document.querySelector(`article[data-id="${id}"] .models`)?.setAttribute('open', '')
   if (focus && !dialog.open) document.querySelector(`#panel [data-id="${focus}"] [data-action="${current.dataset.action}"]`)?.focus({ preventScroll: true })
 }
@@ -523,12 +550,14 @@ async function request(input = { action: 'list' }) {
     const response = await fetch('api', {
       method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json', 'X-Checkin-Page': pageKey },
-      body: JSON.stringify(mutating ? input : { ...input, version: byId('offline') ? undefined : data?.version }),
+      body: JSON.stringify({ ...input, recordsVersion: data?.recordsVersion,
+        version: mutating || byId('offline') ? undefined : data?.version }),
     })
     if (index !== lastRequest) return
     if (response.status === 403) return location.reload()
     if (response.status === 204) {
       connectionFailures = 0
+      busyDelay = Math.min(6000, busyDelay * 2)
       return
     }
     const snapshot = await response.json()
@@ -544,6 +573,8 @@ async function request(input = { action: 'list' }) {
     }
     if (mutating) dialog.close()
     connectionFailures = 0
+    busyDelay = 1500
+    snapshot.records ??= data.records
     data = snapshot
     render()
   } catch (error) {
@@ -556,7 +587,7 @@ async function request(input = { action: 'list' }) {
     if (index === lastRequest) {
       commandPending = false
       const busy = data?.login || data?.accounts.some(item => item.busy)
-      const delay = connectionFailures ? Math.min(60000, 2000 * 2 ** Math.min(connectionFailures, 5)) : busy ? 1500 : 60000
+      const delay = connectionFailures ? Math.min(60000, 2000 * 2 ** Math.min(connectionFailures, 5)) : busy ? busyDelay : 60000
       if (!document.hidden) timer = setTimeout(() => request(), delay)
     }
   }
@@ -570,18 +601,18 @@ function showDialog(title, content) {
 }
 
 function organize() {
-  showDialog('排序与迁移', `<div class="dialog-row">
-      <button data-action="export-config" ${data.accounts.length ? '' : 'disabled'}>导出配置</button>
-      <button data-action="choose-config">导入配置</button>
-      <input hidden id="config-file" type="file" accept=".json,application/json">
+  showDialog('排序与迁移', `<input hidden id="config-file" type="file" accept=".json,application/json">
+    <div class="config-actions">
+      <button data-action="export-config" ${data.accounts.length ? '' : 'disabled'}>${icon('download')}导出配置</button>
+      <button data-action="choose-config">${icon('upload')}导入配置</button>
     </div>
-    <p class="muted">配置文件含账号名称、备注、顺序和定时设置，请妥善保管。登录凭据、代理、余额和历史记录不会导出。</p>
-    ${data.accounts.length ? `<h2>显示顺序</h2><p class="muted">展开渠道调整账号顺序。保存后应用到所有页签。</p>
+    <p class="muted config-note">配置包含账号名称、备注、排序和定时设置。导入后需重新登录，代理、余额和历史记录仅留在本机。</p>
+    ${data.accounts.length ? `<div class="order-heading"><h3>显示顺序</h3><small>展开渠道可调整账号顺序</small></div>
       <div id="order-list">${data.sites.map(site => {
         const accounts = data.accounts.filter(item => item.siteId === site.id)
         if (!accounts.length) return ''
-        return `<section data-order-site="${site.id}"><div class="order-line">${mark(site)}
-          <button class="subtle" data-action="expand-order" aria-expanded="false">${site.name} · ${accounts.length} ▾</button>${moveButtons(site.name)}</div>
+        return `<section data-order-site="${site.id}"><div class="order-line">
+          <button class="subtle" data-action="expand-order" aria-expanded="false">${mark(site)}<span>${site.name}</span><small>${accounts.length} 个账号</small>${icon('chevron')}</button>${moveButtons(site.name)}</div>
           <div class="order-accounts" hidden>${accounts.map(item => `<div class="order-line" data-order-account="${item.id}"><span>${accountName(item)}</span>${moveButtons(accountName(item))}</div>`).join('')}</div>
         </section>`
       }).join('')}</div><button class="primary wide" data-action="save-order">保存顺序</button>` : ''}`)
@@ -592,7 +623,7 @@ function organize() {
 }
 
 function moveButtons(label) {
-  return `<button data-action="move-up" aria-label="上移 ${label}">↑</button><button data-action="move-down" aria-label="下移 ${label}">↓</button>`
+  return `<button data-action="move-up" aria-label="上移 ${label}">${icon('move')}</button><button data-action="move-down" aria-label="下移 ${label}">${icon('move')}</button>`
 }
 
 function updateMoves(list) {

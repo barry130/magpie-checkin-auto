@@ -35,7 +35,8 @@
 }
 
 * { box-sizing: border-box; }
-[hidden], .symbols, #dialog-error:empty { display: none; }
+[hidden] { display: none !important; }
+.symbols, #dialog-error:empty { display: none; }
 body, h1, h2, p { margin: 0; }
 body { --gutter: clamp(18px, 3.2vw, 36px); height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 .toolbar, #panel { padding-inline: max(var(--gutter), (100% - 1118px) / 2); scrollbar-width: thin; }
@@ -243,8 +244,6 @@ progress::-webkit-progress-value { background: var(--brand); border-radius: 8px;
 .pending, .inactive, .unchanged { color: var(--secondary); }
 .login, .confirming { color: var(--amber); }
 .error, .danger, #dialog-error { color: var(--danger); }
-.active svg { animation: spin 1.5s steps(12) infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .auto { gap: 1px 5px; flex-wrap: wrap; }
 .auto .time { padding: 1px 4px; color: var(--ink); }
 .auto small { width: 100%; }
@@ -257,11 +256,30 @@ button[role="switch"][aria-checked="true"]::after { transform: translateX(14px);
 .notice button { flex: none; }
 dialog { width: min(446px, 94%); border-radius: 16px; border: 1px solid var(--rule); padding: 22px; background: var(--sheet); color: var(--ink); box-shadow: 0 18px 48px #0f233829; }
 dialog::backdrop { background: #0c162b55; }
-#order-list { max-height: 39vh; overflow-y: auto; margin: 12px 0; scrollbar-width: thin; }
-.order-line { display: flex; align-items: center; gap: 4px; padding: 6px 3px; border-top: 1px solid var(--rule); }
-.order-line > span:not(.mark), .order-line .subtle { flex: 1; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
-.order-line button { padding: 5px 10px; color: var(--ink); }
-.order-accounts { padding-left: 28px; background: var(--wash); }
+dialog:has(#config-file) { width: min(490px, 94%); padding: clamp(14px, 4vw, 22px); }
+.config-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); gap: 10px; }
+.config-actions button { padding: 10px 6px; gap: 8px; }
+.config-actions svg { color: var(--brand); }
+dialog .config-note { margin: 12px 0 0; font-size: 12px; }
+.order-heading { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; margin: 20px 0 10px; }
+.order-heading h3 { font-size: 14px; margin: 0; }
+#order-list { max-height: clamp(120px, 100dvh - 340px, 360px); overflow-y: auto; margin-bottom: 16px; scrollbar-width: thin; border: 1px solid var(--rule); border-radius: 10px; }
+.order-line { display: flex; align-items: center; gap: 5px; padding: 6px 8px; }
+#order-list section + section, .order-accounts .order-line { border-top: 1px solid var(--rule); }
+.order-line > span, .order-line .subtle { flex: 1; min-width: 0; justify-content: flex-start; white-space: normal; text-align: left; overflow-wrap: anywhere; font-size: 13px; }
+.order-line .subtle { padding: 3px; gap: 8px; color: var(--ink); }
+.order-line .mark { width: 28px; height: 28px; font-size: 13px; }
+.order-line small { margin-left: auto; white-space: nowrap; font-size: 12px; }
+.order-line .subtle svg { color: var(--secondary); }
+.order-line button:not(.subtle) { flex: none; width: 32px; height: 32px; padding: 0; }
+.order-line [aria-expanded="true"] svg, .order-line [data-action="move-down"] svg { transform: rotate(180deg); }
+.order-accounts { padding-left: clamp(14px, 6vw, 46px); background: var(--canvas); }
+@media (max-width: 420px) {
+  .order-line .subtle { display: grid; grid-template-columns: auto 1fr auto; gap: 0 6px; }
+  .order-line .mark, .order-line .subtle svg { grid-row: 1 / 3; }
+  .order-line .subtle svg { grid-column: 3; }
+  .order-line small { margin-left: 0; }
+}
 .dialog-top, .who { margin-bottom: 20px; }
 dialog p { margin-block: 15px; font-size: 13px; line-height: 1.7; }
 label { display: block; margin-top: 16px; font-weight: 550; font-size: 13px; }
