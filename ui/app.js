@@ -276,7 +276,7 @@ function usageGroup(site, accounts) {
 
 function emptyPanel() {
   return `<section class="intro">
-    <div><h2>添加第一个账号</h2><p>选择渠道，在官网窗口登录。每个渠道都可以添加多个账号。</p></div>
+    <div><h2>添加第一个账号</h2><p>选择渠道，输入账号和密码登录。每个渠道都可以添加多个账号。</p></div>
     <div class="paper" aria-hidden="true"><i></i><div class="sheet"><b></b><b></b><b></b><span>${icon('check')}</span></div></div>
   </section>
   <section class="directory" aria-label="可添加的渠道">
@@ -494,6 +494,8 @@ function render() {
     const site = data.sites.find(item => item.id === data.login.siteId)
     const destination = site.id === 'freegg' ? '「使用日志」' : site.profilePath === '/profile' ? '「个人资料」' : '官网首页'
     const instructions = {
+      submitting: `正在登录 ${site.name}，等待官网确认…`,
+      prompt: `请查看 ${site.name} 的登录提示，按需确认协议、完成验证或点击登录。进入${destination}后自动核对账号。`,
       waiting: `请在专用窗口登录 ${site.name} 并进入${destination}。确认身份后窗口会自动关闭。`,
       manual: `请在专用窗口完成 ${site.name} 登录和验证。进入${destination}后，手动关闭该窗口，插件会继续核对账号。`,
       verifying: '正在核对官网账号…',
@@ -669,15 +671,30 @@ function loginHint(manual) {
     : '完成登录后自动关窗核对账号。如果官网验证失败，请勾选手动模式后重试。'
 }
 
-function browserInput(site, browser = 'auto') {
+function browserInput(site, account) {
+  const browser = account?.browser ?? 'auto'
+  const { emailOnly } = site
+  const display = account?.display ?? ''
+  const username = emailOnly && !display.includes('@') ? '' : display
   const options = { auto: '自动选择（Chrome / Edge / Chromium）', chrome: 'Google Chrome', edge: 'Microsoft Edge' }
-  return `<label>登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-    <label class="check"><input type="checkbox" id="manual-close" ${site.manualClose ? 'checked' : ''}>手动关闭窗口兼容模式</label>
-    <p class="muted" id="login-hint">${loginHint(site.manualClose)}</p>`
+  return `<div class="login-options" role="group" aria-label="登录方式">
+      <button data-action="login-mode" data-mode="password" aria-pressed="true">账号密码</button>
+      <button data-action="login-mode" data-mode="manual" aria-pressed="false">手动登录</button>
+    </div>
+    <div id="password-fields">
+      <label>${emailOnly ? '登录邮箱' : '用户名或邮箱'}<input id="login-name" type="${emailOnly ? 'email' : 'text'}" required autocomplete="off" spellcheck="false" maxlength="512" value="${escapeText(username)}"></label>
+      <label>密码<input id="login-pass" type="password" required autocomplete="off" maxlength="512"></label>
+      <p class="muted">密码仅用于本次官网登录。如需验证，请在官网窗口完成。</p>
+    </div>
+    <label class="login-browser">登录浏览器<select id="browser">${Object.entries(options).map(([key, label]) => `<option value="${key}" ${browser === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <div id="manual-fields" hidden>
+      <label class="check"><input type="checkbox" id="manual-close" ${site.manualClose ? 'checked' : ''}>手动关闭窗口兼容模式</label>
+      <p class="muted" id="login-hint">${loginHint(site.manualClose)}</p>
+    </div>`
 }
 
 function loginFields(site, account) {
-  if (site.id !== 'agentrouter') return browserInput(site, account?.browser)
+  if (site.id !== 'agentrouter') return browserInput(site, account)
   return `<label>站点<select id="agent-host" ${account ? 'disabled' : ''}>
     <option value="agentrouter.org">国际站 · agentrouter.org</option>
     <option value="ps.air-outer.com" ${account?.host === 'ps.air-outer.com' ? 'selected' : ''}>国内站 · ps.air-outer.com</option>
@@ -689,7 +706,13 @@ function loginFields(site, account) {
 }
 
 function loginValues() {
-  if (!byId('agent-host')) return { browser: byId('browser').value, manualClose: byId('manual-close').checked }
+  if (!byId('agent-host')) {
+    const browser = byId('browser').value
+    if (byId('password-fields').hidden) return { browser, manualClose: byId('manual-close').checked }
+    const password = byId('login-pass').value
+    byId('login-pass').value = ''
+    return { browser, username: byId('login-name').value, password }
+  }
   const fields = { host: byId('agent-host').value, username: byId('agent-name').value,
     password: byId('agent-pass').value, accessToken: byId('agent-token').value }
   byId('agent-pass').value = byId('agent-token').value = ''
@@ -697,7 +720,7 @@ function loginValues() {
 }
 
 function loginButton(site) {
-  return site.id === 'agentrouter' ? '登录并签到' : `打开官网登录${icon('arrow')}`
+  return site.id === 'agentrouter' ? '登录并签到' : '登录'
 }
 
 function scheduleFields(account) {
@@ -793,6 +816,7 @@ document.addEventListener('change', event => {
   if (id === 'manual-close') byId('login-hint').textContent = loginHint(checked)
   if (id === 'site') {
     const site = data.sites.find(item => item.id === value)
+    byId('dialog-error').textContent = ''
     byId('login-fields').innerHTML = loginFields(site)
     dialog.querySelector('[data-action="connect"]').innerHTML = loginButton(site)
     if (byId('time').value === byId('time').defaultValue) {
@@ -874,6 +898,17 @@ document.addEventListener('click', event => {
     return
   }
   if (action === 'set-global-proxy') return request({ action, server: byId('proxy-address').value.trim() })
+  if (action === 'login-mode') {
+    const manual = button.dataset.mode === 'manual'
+    for (const option of button.parentElement.children) option.setAttribute('aria-pressed', option === button)
+    byId('manual-fields').hidden = !manual
+    byId('password-fields').hidden = manual
+    byId('login-name').disabled = byId('login-pass').disabled = manual
+    if (manual) byId('login-pass').value = ''
+    byId('dialog-error').textContent = ''
+    dialog.querySelector('[data-action="connect"], [data-action="login"]').innerHTML = manual ? `打开官网登录${icon('arrow')}` : '登录'
+    return
+  }
   if (action === 'proxy-mode') {
     const mode = button.dataset.mode
     for (const option of dialog.querySelectorAll('.proxy-options button')) option.setAttribute('aria-pressed', option === button)
