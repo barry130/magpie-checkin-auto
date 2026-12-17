@@ -15,6 +15,11 @@ const marks = { xingchi: '星', chatflowsai: 'Cf', omniai: 'O', apifuli: '福', 
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const reward = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const costFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+const balanceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 8 })
+const balanceSources = {
+  login: '登录核对', recheck: '复核登录', metrics: '自动刷新', refresh: '刷新额度', sync: '到账核对',
+  beforeClaim: '签到前核对', manual: '手动签到', auto: '定时签到', retry: '签到重试',
+}
 const integer = new Intl.NumberFormat('zh-CN')
 const recordLabels = { claimed: '签到成功', confirming: '待确认', unchanged: '未新增', done: '已签到', login: '需登录', error: '签到失败', inactive: '暂不可签' }
 const day = 86400000
@@ -311,7 +316,8 @@ function row(account, site) {
   return `<article class="account" data-id="${id}">
     <div class="identity"><strong>${label}</strong>${alias && !privacy ? `<small>${escapeText(display)}</small>` : ''}<small>上次刷新 ${refreshStamp(lastRefresh(account))}</small>${account.refreshError ? `<small class="error">${escapeText(account.refreshError)}</small>` : ''}</div>
     ${health ? `<div class="balance">${browser} · ${proxyLabels[account.proxy?.mode ?? 'global']}<small>${refreshText(account)}</small></div>`
-      : `<div class="balance">${amount(balance, site)}${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>${site.rangeUsage === false ? `累计消费 ${dollars(account.totalCost)}` : `今日消耗 ${dollars(usage?.cost)}`}</small></div>`}
+      : `<div class="balance"><button class="balance-link" data-action="balances" title="查看余额明细" aria-label="${label} 余额明细 ${amount(balance, site)}">${amount(balance, site)}${icon('chevron')}</button>
+        ${balanceHint ? `<small>${balanceHint}</small>` : ''}<small>${site.rangeUsage === false ? `累计消费 ${dollars(account.totalCost)}` : `今日消耗 ${dollars(usage?.cost)}`}</small></div>`}
     ${health ? '' : `<div class="week-row"><span>近 7 天</span>${weeklyAmount(week)}${compact ? '' : trend(week, true)}</div>`}
     <div class="result"><span class="status ${busy ? 'active' : state}">${busy === 'queued' ? '' : busy ? icon('refresh') : state === 'done' ? icon('check') : ''}${status}</span>
       ${info ? `<small title="${escapeText(info)}">${escapeText(info)}</small>` : ''}</div>
@@ -348,6 +354,53 @@ function group(site, accounts) {
     </div></section>`
 }
 
+function accountSelect(options) {
+  return `<select id="filter-account" aria-label="按账号筛选"><option value="">全部账号</option>
+    ${options.map(item => `<option value="${item.id}" ${filterAccount === item.id ? 'selected' : ''}>${accountName(item)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>`
+}
+
+function pagination(pages) {
+  if (pages <= 1) return ''
+  return `<div class="pagination"><button data-action="prev" ${!page ? 'disabled' : ''}>上一页</button>${page + 1} / ${pages}<button data-action="next" ${page + 1 === pages ? 'disabled' : ''}>下一页</button></div>`
+}
+
+function balanceRow(change, account) {
+  const site = data.sites.find(item => item.id === account.siteId)
+  const { at, before, after, source } = change
+  const delta = after - before
+  const sign = delta > 0 ? '+' : '−'
+  const tone = privacy ? '' : delta > 0 ? 'gain' : 'danger'
+  const format = value => amount(value, site, balanceFormat)
+  return `<article>
+    <div class="ledger-time">${beijing(at).slice(0, 10)}<small>${beijing(at).slice(11, 19)}</small></div>
+    <div class="ledger-account">${mark(site)}<div class="identity"><strong>${accountName(account)}</strong><small>${site.name}</small></div></div>
+    <span class="ledger-source">${balanceSources[source] ?? '刷新核对'}</span>
+    <strong class="ledger-delta ${tone}">${privacy ? '' : sign}${format(Math.abs(delta))}</strong>
+    <div class="ledger-amounts"><span>${format(before)}</span> → <b>${format(after)}</b></div>
+  </article>`
+}
+
+function balancePanel(items, options) {
+  if (!data.balanceChanges) return '<p class="muted" role="status">正在读取余额明细…</p>'
+  const accounts = new Map(items.map(item => [item.id, item]))
+  const changes = data.balanceChanges.filter(change => accounts.has(change.accountId)
+    && (!filterResult || (change.after > change.before ? 'up' : 'down') === filterResult))
+  const pages = Math.ceil(changes.length / pageSize) || 1
+  page = Math.min(page, pages - 1)
+  const rows = changes.slice(page * pageSize, (page + 1) * pageSize).map(change => balanceRow(change, accounts.get(change.accountId)))
+  const empty = filterResult ? '暂无符合条件的余额变化' : '暂无余额变化。首次读取会保存余额，之后刷新或签到时有变化就会显示在这里。'
+  return [
+    `<div class="filters ledger-filters">${accountSelect(options)}
+      <select id="filter-result" aria-label="按增减方向筛选"><option value="">全部变动</option>
+        <option value="up" ${filterResult === 'up' ? 'selected' : ''}>余额增加</option>
+        <option value="down" ${filterResult === 'down' ? 'selected' : ''}>余额减少</option>
+      </select><span class="count">共 ${changes.length} 条 · 每个账号保留最近 ${data.balanceLimit} 条</span></div>`,
+    `<small class="ledger-note">按北京时间记录两次读取之间的净变化，期间多笔收支会合并显示。</small>`,
+    `<div class="channel ledger">${rows.length ? `<div class="ledger-head"><span>检测时间</span><span>账号 / 渠道</span><span>检测方式</span><span>变动金额</span><span>变动前 → 变动后</span></div>${rows.join('')}` : `<p class="blank">${empty}</p>`}</div>`,
+    pagination(pages),
+  ].filter(Boolean)
+}
+
 function historyPanel(items, options) {
   const accounts = new Map(items.map(item => [item.id, item]))
   const records = data.records.filter(record => accounts.has(record.accountId)
@@ -364,8 +417,7 @@ function historyPanel(items, options) {
         <button class="subtle" data-action="manage" ${item.busy ? 'disabled' : ''}>${icon('settings')}设置</button></article>`
     }).join('')}</div>
     <div class="group-header records-header"><h2>签到记录</h2><span class="count">共 ${records.length} 条 · 本地保留最近 ${data.historyLimit} 条</span></div>
-    <div class="filters"><select id="filter-account" aria-label="按账号筛选"><option value="">全部账号</option>
-      ${options.map(item => `<option value="${item.id}" ${filterAccount === item.id ? 'selected' : ''}>${accountName(item)} · ${data.sites.find(site => site.id === item.siteId).name}</option>`).join('')}</select>
+    <div class="filters">${accountSelect(options)}
       <select id="filter-result" aria-label="按结果筛选"><option value="">全部结果</option>
       ${Object.entries(recordLabels).map(([state, label]) => `<option value="${state}" ${filterResult === state ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
     <div class="channel records">${records.length ? records.slice(page * pageSize, (page + 1) * pageSize).map(record => {
@@ -379,7 +431,7 @@ function historyPanel(items, options) {
         <div class="outcome"><strong class="${record.status}">${recordLabels[record.status]}</strong>${note ? `<small>${escapeText(note)}</small>` : ''}</div>
         <div class="gain">${record.reward == null ? '—' : `+${amount(record.reward, site, reward)}`}</div></article>`
     }).join('') : '<p class="blank">暂无符合条件的签到记录</p>'}</div>
-    ${pages > 1 ? `<div class="pagination"><button data-action="prev" ${!page ? 'disabled' : ''}>上一页</button>${page + 1} / ${pages}<button data-action="next" ${page + 1 === pages ? 'disabled' : ''}>下一页</button></div>` : ''}`
+    ${pagination(pages)}`
 }
 
 function needsAttention(account) {
@@ -425,7 +477,7 @@ function panel() {
   const available = visible.flatMap(group => group.items)
   const queryable = view === 'usage' ? visible.filter(group => group.site.rangeUsage !== false).flatMap(group => group.items) : []
   if (!queryable.some(item => item.id === usageAccount)) usageAccount = ''
-  if (view !== 'history' || !available.some(item => item.id === filterAccount)) filterAccount = ''
+  if (!available.some(item => item.id === filterAccount)) filterAccount = ''
   const accountFilter = usageAccount || filterAccount
   const items = accountFilter ? available.filter(item => item.id === accountFilter) : available
   visibleAccounts = items
@@ -489,6 +541,7 @@ function panel() {
     return [queryable.length ? usageControls(queryable) : '', ...sections].filter(Boolean)
   }
   if (view === 'history') return historyPanel(items, available)
+  if (view === 'balances') return balancePanel(items, available)
   const weekly = view === 'board' && !selected ? weeklyOverview(items, filtered) : ''
   return [header, weekly, ...visible.map(({ site, items }) => group(site, items))].filter(Boolean)
 }
@@ -551,6 +604,7 @@ async function request(input = { action: 'list' }) {
       method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json', 'X-Checkin-Page': pageKey },
       body: JSON.stringify({ ...input, recordsVersion: data?.recordsVersion,
+        balanceVersion: view === 'balances' ? (data?.balanceChanges ? data.balanceVersion : null) : undefined,
         version: mutating || byId('offline') ? undefined : data?.version }),
     })
     if (index !== lastRequest) return
@@ -575,6 +629,7 @@ async function request(input = { action: 'list' }) {
     connectionFailures = 0
     busyDelay = 1500
     snapshot.records ??= data.records
+    if (snapshot.balanceVersion === data?.balanceVersion) snapshot.balanceChanges ??= data?.balanceChanges
     data = snapshot
     render()
   } catch (error) {
@@ -813,14 +868,15 @@ function manage(account) {
 
 dialog.addEventListener('close', () => byId('fields').replaceChildren())
 
-function resetList() {
+function resetList(accountId = '') {
   page = 0
-  filterAccount = filterResult = usageAccount = ''
+  filterAccount = accountId
+  filterResult = usageAccount = ''
   render()
   byId('panel').scrollTop = 0
 }
 
-byId('search-accounts').addEventListener('input', resetList)
+byId('search-accounts').addEventListener('input', () => resetList())
 
 function batch(action, siteId) {
   const targets = visibleAccounts.filter(item => !siteId || item.siteId === siteId)
@@ -961,14 +1017,16 @@ document.addEventListener('click', event => {
     if (!byId('start').reportValidity() || !byId('end').reportValidity()) return
     return request({ action: 'usage', siteId, ids, ...queryRange() })
   }
-  if (['view', 'filter', 'records', 'schedule', 'usage'].includes(action)) {
+  if (['view', 'filter', 'records', 'schedule', 'usage', 'balances'].includes(action)) {
     if (action === 'view') view = button.dataset.view
+    if (action === 'balances') view = 'balances'
     if (action === 'filter') selected = siteId || ''
     if (action === 'records' || action === 'schedule' || action === 'usage') {
       view = action === 'usage' ? 'usage' : 'history'
       selected = siteId || ''
     }
-    resetList()
+    resetList(action === 'balances' ? id : '')
+    if (view === 'balances' && !data?.balanceChanges) request()
     const channel = document.querySelector('.channels [aria-pressed="true"]')
     channel?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (action === 'filter') channel?.focus({ preventScroll: true })
@@ -977,6 +1035,7 @@ document.addEventListener('click', event => {
   }
   if (action === 'prev' || action === 'next') {
     page += action === 'prev' ? -1 : 1
+    if (view === 'balances') byId('panel').scrollTop = 0
     return render()
   }
   if (action === 'add') return addAccount(siteId || selected)

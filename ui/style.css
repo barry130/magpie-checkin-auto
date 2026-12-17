@@ -235,6 +235,9 @@ progress::-webkit-progress-value { background: var(--brand); border-radius: 8px;
 .account { min-height: 70px; font-size: 13px; }
 .channel article + article, .cumulative .usage-row + .usage-row { border-top: 1px solid var(--rule); }
 .balance { font-size: 15px; font-weight: 600; }
+.balance-link { padding: 0; border: 0; background: none; font: inherit; gap: 3px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.balance-link svg { width: 13px; height: 13px; color: var(--brand); transform: rotate(-90deg); }
+.balance-link:hover:not(:disabled) { color: var(--brand); background: transparent; text-decoration: underline; }
 .result small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .health .result small { white-space: normal; }
 .health .balance { font-size: 13px; font-weight: 500; }
@@ -306,6 +309,25 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
 .plans .subtle { color: var(--brand); }
 .records-header { margin: 32px 0 4px; }
 .filters select { font-size: 13px; width: auto; max-width: min(60%, 280px); }
+.ledger-filters { flex-wrap: wrap; }
+.ledger-filters select { margin: 0; }
+.ledger-note { margin-top: 10px; }
+.ledger-head, .ledger article {
+  display: grid;
+  grid-template-columns: 105px minmax(0, 1.4fr) 90px minmax(95px, 1fr) minmax(190px, 1.8fr);
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ledger-head { font-size: 12px; padding-block: 10px; color: var(--secondary); background: var(--canvas); border-bottom: 1px solid var(--rule); }
+.ledger-account { display: flex; align-items: center; gap: 10px; }
+.ledger-source, .ledger-amounts { color: var(--secondary); }
+.ledger-head span:nth-last-child(-n+2), .ledger-delta, .ledger-amounts { text-align: right; }
+.ledger-delta { font-size: 16px; font-weight: 650; }
+.ledger-amounts b { color: var(--ink); font-weight: 600; }
+.ledger-amounts > * { display: inline-block; max-width: 100%; }
 .records article { grid-template-columns: minmax(110px, .7fr) 1fr 1.5fr minmax(50px, auto); }
 .outcome, .gain { overflow-wrap: anywhere; }
 .gain { text-align: right; }
@@ -318,6 +340,16 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .navigation { gap: 6px; }
 }
 @media (max-width: 720px) {
+  .ledger-head { display: none; }
+  .ledger article { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 12px; }
+  .ledger-account { grid-area: 1 / 1 / 3 / 2; }
+  .ledger-delta { grid-area: 1 / 2; }
+  .ledger-amounts { grid-area: 2 / 2; font-size: 12px; }
+  .ledger-time, .ledger-source { color: var(--secondary); font-size: 12px; }
+  .ledger-time small { display: inline; margin-left: 4px; }
+  .ledger-source { text-align: right; }
+  .ledger-filters .count { width: 100%; }
+  .ledger-filters #filter-account { flex: 1; max-width: none; }
   .usage-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .usage-row > small { grid-column: span 3; }
   .usage-row .identity { grid-area: 1 / 1 / 2 / 3; }
@@ -347,14 +379,16 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .records article { grid-template-columns: 1fr 1fr; gap: 10px; }
   .records .identity { text-align: right; }
 }
+@media (max-width: 660px) {
+  #tabs { width: 100%; justify-content: space-between; gap: 2px; }
+  #tabs button { font-size: 13px; gap: 4px; padding: 7px; }
+  #tabs svg { display: none; }
+}
 @media (max-width: 550px) {
   .weekly, .compact .weekly { grid-template-columns: 1fr; }
   body { --gutter: 13px; }
   .toolbar { padding-block: 12px 10px; }
   .channels { margin-top: 8px; }
-  #tabs { gap: 2px; }
-  #tabs button { font-size: 13px; gap: 4px; padding: 7px; }
-  #tabs svg { display: none; }
   header { margin-bottom: 6px; }
   h1 { font-size: 20px; }
   .summary { grid-template-columns: 1fr 1fr; padding: 13px 0; }
@@ -380,14 +414,23 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); 
   .proxy-fields { column-gap: 8px; }
   .proxy-options button { padding-inline: 7px; }
 }
-@media (max-width: 390px) {
-  .count { font-size: 11px; }
-  #tabs button { padding-inline: 5px; }
+@media (max-width: 450px) {
   #tabs #issues { display: none; }
+}
+@media (max-width: 390px) {
+  .ledger-account .mark { display: none; }
+  .ledger-amounts { grid-area: 2 / 1 / 3 / -1; text-align: left; }
+  .ledger-account { grid-area: 1 / 1; }
+  .count { font-size: 11px; }
+  #tabs button { padding-inline: 4px; }
+  #tabs #total { display: none; }
   .paper { display: none; }
   .directory button { gap: 10px; padding-inline: 12px; }
   .group-header { flex-wrap: wrap; }
   .actions button { padding-inline: 5px; }
+}
+@media (max-width: 335px) {
+  #tabs button { font-size: 12px; padding-inline: 3px; }
 }
 @media (max-height: 570px), (max-width: 550px) {
   .toolbar { padding-block: 6px; }
