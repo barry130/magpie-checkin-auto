@@ -1,6 +1,8 @@
 # 签到与额度
 
-Magpie 侧边栏插件，支持星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、AnyRouter、dudu公益站、FreeGG、贾维斯公益站、AgentRouter 和林夕公益站。同一渠道可以添加多个账号，分别查看额度、用量和签到记录，独立设置签到时间与重试次数。
+Magpie 侧边栏插件，支持星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、AnyRouter、dudu公益站、FreeGG、贾维斯公益站、AgentRouter 和林夕公益站。同一渠道可以添加多个账号，独立设置签到时间与重试次数。支持自动刷新余额、查看余额变动明细和近 7 天消耗，以及跨设备迁移配置。
+
+在 Magpie 的「扩展 → 插件 → 发现」搜索「签到与额度」或「magpie-checkin-auto」，也可以[直接打开插件详情](https://usemagpie.ai/p/github/barry130/magpie-checkin-auto)。
 
 ## 从 GitHub 安装和更新
 

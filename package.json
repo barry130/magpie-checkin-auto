@@ -1,18 +1,19 @@
 {
   "name": "magpie-checkin-auto",
-  "version": "0.3.10",
-  "description": "Magpie 侧边栏多账号定时签到、额度与用量统计",
+  "version": "0.3.11",
+  "description": "签到与额度 · Magpie 多账号自动签到插件。支持 AnyRouter、AgentRouter、FreeGG、星驰、林夕等十二个渠道，提供定时签到、失败重试、余额自动刷新、余额明细、近 7 天用量统计和配置迁移。",
   "homepage": "https://github.com/barry130/magpie-checkin-auto",
   "repository": { "type": "git", "url": "git+https://github.com/barry130/magpie-checkin-auto.git" },
   "type": "module",
   "main": "index.mjs",
   "files": ["index.mjs", "lib", "page", "ui"],
-  "keywords": ["magpie", "magpie-plugin", "checkin"],
+  "keywords": ["magpie", "magpie-plugin", "magpie-page", "checkin", "auto-checkin"],
   "magpie": {
-    "name": "签到与额度",
+    "name": "签到与额度 · 多账号自动签到",
+    "icon": "https://raw.githubusercontent.com/barry130/magpie-checkin-auto/main/page/icon.svg",
     "summary": {
-      "zh": "十二渠道多账号签到、定时重试、签到记录、额度与用量统计。",
-      "en": "Schedule check-ins, review history, and track balances and usage across twelve services."
+      "zh": "支持 AnyRouter、AgentRouter、FreeGG、星驰、林夕等十二个渠道。多账号定时签到、失败重试、自动刷新余额、查看余额明细和近 7 天消耗，支持配置迁移。",
+      "en": "Schedule check-ins and retries for multiple accounts across 12 services including AnyRouter, AgentRouter and FreeGG. Refresh balances automatically, review balance changes and seven-day usage, and transfer settings."
     },
     "page": {
       "title": "Check-in & Balance",
